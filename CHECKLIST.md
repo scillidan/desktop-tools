@@ -360,7 +360,8 @@ The host and other plugins are intentionally stopped. The staged standalone Scre
 
 - [x] Shared tests cover `$NAME`, `${NAME}` and `%NAME%`, path preservation,
       missing variables and comments-only empty patches. Expansion is limited to
-      path/executable settings, never arbitrary Key Map trigger text.
+      path/executable settings, never arbitrary Key Map trigger text; the real
+      editor-launcher test finds its fake editor through `$TEMP`.
 - [x] A real isolated recording with `USERHOME` pointed at a temporary directory
       wrote `$USERHOME/Videos/screen-tools-*.mp4`; ffprobe decoded 106 frames and
       all ten plugins stopped cleanly. The machine's actual USERHOME is also present.
