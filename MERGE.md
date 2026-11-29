@@ -252,10 +252,12 @@ The names “Pin frame (click-through)” and “Pin screenshot” must be used 
 
 The five current `keyboard-tools-rs` plugins move unchanged first. Two separate native plugins own the new behavior:
 
-- **Shell Keys** (`keyboard-shell`, `keyboard-shell.toml`) owns shell shortcuts formerly written as `"combo" = "suppress"` in `desktop-tools.toml` and has an independent `Suspend Shell Keys` menu toggle which really removes/reinstalls its hook. It has no text-replacement responsibility.
-- **Key Map** (`keyboard-keymap`, `keyboard-keymap.toml`) owns only user-defined literal trigger → Unicode replacement mappings. Its hook consumes the final trigger character, deletes exactly the preceding trigger characters, and sends static UTF-16 replacement input while ignoring injected events. Focus, mouse, non-text and unrecognized input reset bounded history. Ambiguous prefix/suffix pairs are rejected. A same-process timer reload preserves the previous valid recognizer on any error instead of restarting or partially applying mappings.
+- **Shell Keys** (`keyboard-shell`, `keyboard-shell.toml`) owns shell shortcuts formerly written as `"combo" = "suppress"` in `desktop-tools.toml` and has an independent `Suspend Shell Keys` menu toggle which really removes/reinstalls its hook. On a match it offers the key to the remaining low-level hook chain first, then preserves suppression if no later hook claims it; Window can therefore own the same combo regardless of hook installation order. Shell Keys has no text-replacement responsibility.
+- **Key Map** (`keyboard-keymap`, `keyboard-keymap.toml`) owns only user-defined literal trigger → Unicode replacement mappings. Its hook consumes the final trigger character, deletes exactly the preceding trigger characters, and sends static UTF-16 replacement input while ignoring injected events. Prefix-overlapping entries need no terminator or timer: the short entry replaces immediately, and input that continues into a longer entry rewrites the emitted replacement plus continuation characters in one pass. Focus, mouse, Backspace, non-text and divergent input cancel that pending rewrite; focus, mouse, non-text and unrecognized input also reset bounded history. Ambiguous suffix pairs are rejected. A same-process timer reload preserves the previous valid recognizer on any error instead of restarting or partially applying mappings.
 
-The generic low-level Win-combo hook implementation belongs in `crates/kit`, not in a cross-process hotkey broker. `window-tools` and `keyboard-shell` each install it for their own local binding table and execute their own actions. There is no hook → host IPC → plugin round trip on a hotkey path.
+GoldenDict Auto Search keeps `double_click_group` and `clipboard_group` as independent user settings with empty defaults. Every query explicitly sets both GoldenDict group parameters to the source's configured group; it never reads the current GoldenDict window group or adds a same-group skip. `idle_exit = true` and `idle_exit_secs = 900` stop only an instance the plugin started after that much query inactivity. A pre-existing instance is reused without acquiring ownership and is never stopped; process-inspection failure also fails open to non-ownership.
+
+The generic low-level Win-combo hook implementation belongs in `crates/kit`, not in a cross-process hotkey broker. `window-tools` and `keyboard-shell` each install it for their own local binding table and execute their own actions. Shell Keys forwards a matched keydown through the remaining hook chain before swallowing the system default, so a Window binding with the same combo works regardless of process start/restart order. There is no hook → host IPC → plugin round trip on a hotkey path.
 
 Only the shell-suppression policy moves to keyboard. Window-specific Win bindings stay local to window; otherwise snapping and desktop actions would gain IPC latency, stale binding-index races and a hard dependency on another process.
 
@@ -370,7 +372,7 @@ Unit tests cover Idle/Armed/cancel/timeout, same-window selection, invalid or cl
 - Replacement is static Unicode text. There is no variable expansion, date function, regex, script, process launch or clipboard step.
 - Matching is exact and case-sensitive. There is no implicit case conversion, word-boundary rule, ending Space/Enter or other hidden syntax.
 - An empty trigger is invalid. Empty replacements are allowed and erase the complete trigger. Config reload is atomic: invalid input keeps the last good map and reports a concise non-modal error.
-- If one complete trigger is a prefix of another (for example `#a` and `#ab`), immediate matching is ambiguous. Reject that map with an error naming both triggers. Do not add a timeout or guess from the next character; the user can choose unambiguous triggers. This determinism is part of the stability goal.
+- Prefix-overlapping triggers are deterministic without a terminator or timer: the short entry replaces immediately; if later input forms the longer entry, rewrite the short replacement plus continuation characters into the long replacement in one pass. Focus/mouse changes, Backspace and divergent input cancel that pending rewrite. Ambiguous suffix pairs remain invalid.
 - There is no bundled dynamic AHK feature inventory. Users can put the symbols they actually need in this file; an example file may contain static mappings.
 
 ### 7.2 Exact replacement without a residual trigger symbol
@@ -387,7 +389,7 @@ This engine specifically replaces the Espanso workflow that leaves an extra trig
 
 The initial implementation spike must validate `ToUnicodeEx`/scan-code behavior with the active layout, dead keys and Chinese IME. The LL hook sees keyboard events, not arbitrary text committed by an IME; IME-composed trigger support is not claimed without a separate verified design. Higher-integrity applications remain outside a normal-integrity global hook.
 
-Pure model tests cover every configured mapping, exact output with no residual prefix/end character, one-character and non-ASCII triggers, empty replacement, case sensitivity, unmatched suffixes, prefix-conflict rejection, Backspace and reset rules, focus changes, injected-input recursion, fast following characters, bounded memory and last-good reload. Physical tests compare exact text in Notepad, WezTerm, a browser edit control and an Office-style rich edit, including fast typing and Chinese IME/German layout where available. CopyQ should confirm that expansion never touches the clipboard.
+Pure model tests cover every configured mapping, exact output with no residual prefix/end character, one-character and non-ASCII triggers, empty replacement, case sensitivity, unmatched suffixes, immediate prefix replacement and longer-entry rewrites (including chained and UTF-16 replacements), suffix-conflict rejection, Backspace and reset rules, focus changes, injected-input recursion, fast following characters, bounded memory and last-good reload. Physical tests compare exact text in Notepad, WezTerm, a browser edit control and an Office-style rich edit, including fast typing and Chinese IME/German layout where available. CopyQ should confirm that expansion never touches the clipboard.
 
 ### 7.3 Shell Keys is separate from Key Map
 
@@ -589,7 +591,7 @@ Hotkeys, hooks, tray state, focus, window geometry, clipboard, OCR, recording, l
 
 ## 13. Original design approval record
 
-The original review items are resolved: the four-domain/process architecture is implemented; `Ctrl+Win+Alt+X` is approved and physically accepted for swapWindows; Key Map intentionally uses immediate matching and rejects prefix ambiguity. Current follow-up work is tracked below rather than in this historical approval section.
+The original review items are resolved: the four-domain/process architecture is implemented; `Ctrl+Win+Alt+X` is approved and physically accepted for swapWindows. Key Map's original no-prefix rule was superseded by the deterministic prefix rewrite above on 2026-11-29. Current follow-up work is tracked below rather than in this historical approval section.
 
 ## 14. Post-v0.1.0 TODO
 

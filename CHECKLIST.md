@@ -1,6 +1,23 @@
 # desktop-tools physical checklist
 
-Only intentional P2 identity/grouping changes need a new physical pass. The keyboard-tools-rs P1 delta and previous single-repo P2–P6/P8 baselines are already signed off.
+The previous single-repo P2–P6/P8 baselines are signed off. The current bug-fix candidate has the focused physical pass below.
+
+## 2026-11-29 — startup bindings, overlapping Key Map prefixes, GoldenDict groups
+
+Build under test: v0.6.1 `stage\desktop-tools.exe`, SHA-256 `71bdf9560a6e017f05eccef10f7cd7720c532be25855551205769d5f41bbc4e2`.
+
+Automated before handoff:
+
+- [x] `scripts\verify.ps1`: fmt, all workspace tests (including prefix rewrite, real sparse-config loading and GoldenDict idle ownership), clippy with warnings denied, release and hash-verified staging.
+- [x] The actual Scoop profile starts all ten plugins from this one stage with zero wrong paths. `keyboard-keymap` is Running and its new log start has no ambiguity error.
+- [x] The final actual host is v0.6.1 `stage\desktop-tools.exe` PID 8512 with ten children and zero wrong paths; the old Scoop host was gracefully stopped rather than mixed with the candidate. SHA-256 confirmed `core.toml`, `keyboard-keymap.toml` and `goldendict-auto-search.toml` were byte-identical to their pre-switch backups before the idle rebuild.
+
+Physical:
+
+- [x] With the current start order (Window before Shell), Win+1/2 must switch virtual desktops without launching pinned apps. Restart only `window-tools` to reverse hook order and repeat; ordinary Win+E suppression must remain intact. **User passed this on 2026-11-29; the later candidate change is GoldenDict-only.**
+- [x] In Notepad, `#delta` immediately becomes `δ`; continuing with `var` rewrites it to `∂`. Also check `#theta` → `θ` then `var` → `ϑ`, an ordinary non-overlapping entry, and Backspace/focus-change cancellation. **User passed this on 2026-11-29; the later candidate change is GoldenDict-only.**
+- [ ] Without restarting GoldenDict between searches, double-click a word in a bound window and confirm the displayed results use the configured `double_click_group`, then copy text with Clipboard Mode on and confirm the independently configured `clipboard_group`. Bind the test window first with Ctrl+Alt+Shift+G; the actual profile enables both Clipboard Mode and Popup Search.
+- [ ] With `idle_exit = true`, confirm a GoldenDict instance started by the plugin exits after `idle_exit_secs` without another query, and that a new query before the deadline refreshes the timer. Repeat with an already-running GoldenDict: it must remain running after the same interval. A short temporary timeout may be used for this check; restore the preferred value afterwards.
 
 ## P2 — merged workspace bootstrap
 
@@ -48,7 +65,7 @@ The follow-up review requested the separate Key Map entry before signing P4a; P4
 - [x] In Notepad and WezTerm, type `#alpha`, `#Alpha`, `#alpha.`, `>>star`, `#->` and `;em`: expect `α`, `Α`, `α.`, `★`, `→` and `—`, with no residual trigger character, no extra space and no recursive replacement.
 - [x] Type `#alphx`, Backspace, then `a`: expect `α`. Type `#al`, click elsewhere, then type `pha`: expect literal `pha` because mouse/focus resets history.
 - [x] Disable Key Map and type `#alpha`: it stays literal. Enable it and repeat: replacement resumes. Normal typing, Backspace and Ctrl+C remain usable.
-- [x] Automated wire verification (already run, not a physical substitute): invalid prefix config notifies once and keeps the process/old recognizer; a subsequent valid config reloads; Quit exits 0; 8-plugin smoke passes.
+- [x] Historical P4b wire verification used the old no-prefix rule: invalid config notified once and kept the process/old recognizer; a subsequent valid config reloaded; Quit exited 0 and the 8-plugin smoke passed. The 2026-11-29 candidate above supersedes that prefix rule.
 
 P4 signed off on 2026-11-07; this unlocks P5.
 

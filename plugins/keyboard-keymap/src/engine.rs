@@ -14,10 +14,18 @@ pub struct Expansion {
 }
 
 #[derive(Debug)]
+struct Pending {
+    input: Vec<char>,
+    trigger_len: usize,
+    emitted: String,
+}
+
+#[derive(Debug)]
 pub struct Engine {
     triggers: BTreeMap<Vec<char>, String>,
     history: Vec<char>,
     max_trigger: usize,
+    pending: Option<Pending>,
 }
 
 impl Engine {
@@ -44,11 +52,7 @@ impl Engine {
         let keys: Vec<&Vec<char>> = triggers.keys().collect();
         for (index, left) in keys.iter().enumerate() {
             for right in keys.iter().skip(index + 1) {
-                if is_prefix(left, right)
-                    || is_prefix(right, left)
-                    || is_suffix(left, right)
-                    || is_suffix(right, left)
-                {
+                if is_suffix(left, right) || is_suffix(right, left) {
                     bail!(
                         "ambiguous immediate keymap triggers {:?} and {:?}",
                         left.iter().collect::<String>(),
@@ -62,10 +66,52 @@ impl Engine {
             triggers,
             history: Vec::with_capacity(max_trigger),
             max_trigger,
+            pending: None,
         })
     }
 
     pub fn push(&mut self, ch: char) -> Option<Expansion> {
+        if let Some(pending) = self.pending.take() {
+            let mut input = pending.input;
+            input.push(ch);
+            if self
+                .triggers
+                .keys()
+                .any(|trigger| trigger.starts_with(&input))
+            {
+                let exact = self.triggers.get(&input).cloned();
+                let backspaces =
+                    pending.emitted.encode_utf16().count() + input.len() - pending.trigger_len - 1;
+                let trigger_len = pending.trigger_len;
+                let emitted = pending.emitted;
+                if let Some(replacement) = exact {
+                    let has_longer = self
+                        .triggers
+                        .keys()
+                        .any(|trigger| is_prefix(&input, trigger));
+                    if has_longer {
+                        self.pending = Some(Pending {
+                            trigger_len: input.len(),
+                            input,
+                            emitted: replacement.clone(),
+                        });
+                    }
+                    self.history.clear();
+                    return Some(Expansion {
+                        backspaces,
+                        replacement,
+                    });
+                }
+                self.pending = Some(Pending {
+                    input,
+                    trigger_len,
+                    emitted,
+                });
+                return None;
+            }
+            self.history.clear();
+        }
+
         self.history.push(ch);
         if self.history.len() > self.max_trigger {
             self.history.remove(0);
@@ -79,15 +125,28 @@ impl Engine {
             backspaces: trigger.len() - 1,
             replacement: replacement.clone(),
         };
+        if self
+            .triggers
+            .keys()
+            .any(|candidate| is_prefix(trigger, candidate))
+        {
+            self.pending = Some(Pending {
+                input: trigger.clone(),
+                trigger_len: trigger.len(),
+                emitted: replacement.clone(),
+            });
+        }
         self.history.clear();
         Some(expansion)
     }
 
     pub fn backspace(&mut self) {
+        self.pending = None;
         self.history.pop();
     }
 
     pub fn reset(&mut self) {
+        self.pending = None;
         self.history.clear();
     }
 }
@@ -174,8 +233,74 @@ mod tests {
     }
 
     #[test]
-    fn rejects_prefix_suffix_and_invalid_triggers() {
-        assert!(engine_result(&[("#a", "a"), ("#ab", "b")]).is_err());
+    fn overlapping_prefix_replaces_immediately_then_rewrites_the_longer_entry() {
+        let mut engine = engine(&[("#delta", "δ"), ("#deltavar", "δvar")]);
+        assert_eq!(
+            type_text(&mut engine, "#delta"),
+            Some(Expansion {
+                backspaces: 5,
+                replacement: "δ".into()
+            })
+        );
+        assert_eq!(engine.push('v'), None);
+        assert_eq!(engine.push('a'), None);
+        assert_eq!(
+            engine.push('r'),
+            Some(Expansion {
+                backspaces: 3,
+                replacement: "δvar".into()
+            })
+        );
+        assert_eq!(engine.push('.'), None);
+    }
+
+    #[test]
+    fn rewrite_counts_utf16_replacement_and_only_previous_continuation_chars() {
+        let mut engine = engine(&[("#a", "😀"), ("#abc", "done")]);
+        assert_eq!(type_text(&mut engine, "#a").unwrap().replacement, "😀");
+        assert_eq!(engine.push('b'), None);
+        assert_eq!(
+            engine.push('c'),
+            Some(Expansion {
+                backspaces: 3,
+                replacement: "done".into()
+            })
+        );
+    }
+
+    #[test]
+    fn a_chain_of_prefixes_can_rewrite_more_than_once() {
+        let mut engine = engine(&[("#a", "A"), ("#ab", "B"), ("#abc", "C")]);
+        assert_eq!(type_text(&mut engine, "#a").unwrap().replacement, "A");
+        assert_eq!(engine.push('b').unwrap().replacement, "B");
+        assert_eq!(
+            engine.push('c'),
+            Some(Expansion {
+                backspaces: 1,
+                replacement: "C".into()
+            })
+        );
+    }
+
+    #[test]
+    fn divergence_or_cancellation_prevents_a_later_rewrite() {
+        for cancel in [Engine::reset, Engine::backspace] {
+            let mut engine = engine(&[("#delta", "δ"), ("#deltavar", "δvar")]);
+            type_text(&mut engine, "#delta");
+            cancel(&mut engine);
+            assert_eq!(type_text(&mut engine, "var"), None);
+        }
+
+        let mut engine = engine(&[("#delta", "δ"), ("#deltavar", "δvar")]);
+        type_text(&mut engine, "#delta");
+        assert_eq!(engine.push('v'), None);
+        assert_eq!(engine.push('x'), None);
+        assert_eq!(type_text(&mut engine, "ar"), None);
+    }
+
+    #[test]
+    fn rejects_suffix_and_invalid_triggers_but_allows_prefixes() {
+        assert!(engine_result(&[("#a", "a"), ("#ab", "b")]).is_ok());
         assert!(engine_result(&[("ab", "a"), ("cab", "b")]).is_err());
         assert!(engine_result(&[("", "empty")]).is_err());
         assert!(engine_result(&[("a\nb", "newline")]).is_err());
