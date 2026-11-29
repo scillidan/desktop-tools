@@ -2,7 +2,7 @@
 //! Injected events are ignored so SendInput pass-through and replacements do
 //! not recursively trigger the hook.
 
-use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
@@ -25,6 +25,7 @@ static HOOK: AtomicIsize = AtomicIsize::new(0);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static MESSAGE: AtomicU32 = AtomicU32::new(WM_KBDHOOK);
 static ID_BASE: AtomicUsize = AtomicUsize::new(0);
+static PASS_TRIGGER: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Binding {
@@ -62,9 +63,20 @@ pub fn set_bindings(bindings: &[Binding]) {
 /// Install on the calling thread, which must pump messages. Each match posts
 /// `message` with `wParam = id_base + binding.id` to the same thread.
 pub fn install(message: u32, id_base: usize) -> Result<()> {
+    install_with_policy(message, id_base, false)
+}
+
+/// Suppress the matched key in the target application, but let other desktop-tools
+/// low-level hooks receive it first. Used for shell suppression shared with actions.
+pub fn install_pass_through(message: u32, id_base: usize) -> Result<()> {
+    install_with_policy(message, id_base, true)
+}
+
+fn install_with_policy(message: u32, id_base: usize, pass_trigger: bool) -> Result<()> {
     if HOOK.load(Ordering::SeqCst) != 0 {
         return Ok(());
     }
+    PASS_TRIGGER.store(pass_trigger, Ordering::SeqCst);
     MESSAGE.store(message, Ordering::SeqCst);
     ID_BASE.store(id_base, Ordering::SeqCst);
     let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) }
@@ -110,6 +122,10 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                             );
                         }
                     }
+                    if PASS_TRIGGER.load(Ordering::SeqCst) {
+                        let next = unsafe { CallNextHookEx(None, code, wparam, lparam) };
+                        return claimed_or_suppressed(next);
+                    }
                     return LRESULT(1);
                 }
                 KeyOutcome::Swallow => return LRESULT(1),
@@ -118,6 +134,14 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
         }
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+fn claimed_or_suppressed(next: LRESULT) -> LRESULT {
+    if next.0 == 0 {
+        LRESULT(1)
+    } else {
+        next
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,6 +228,13 @@ mod tests {
 
     fn release(st: &mut State, vk: u8) {
         let _ = on_key(st, vk, false);
+    }
+
+    #[test]
+    fn pass_through_still_suppresses_when_no_later_hook_claims_the_key() {
+        assert_eq!(claimed_or_suppressed(LRESULT(0)), LRESULT(1));
+        assert_eq!(claimed_or_suppressed(LRESULT(1)), LRESULT(1));
+        assert_eq!(claimed_or_suppressed(LRESULT(42)), LRESULT(42));
     }
 
     #[test]

@@ -8,6 +8,10 @@ executable = "goldendict"
 double_click_group = ""
 clipboard_group = ""
 clipboard_hotkey_enabled = false
+# Stop only a GoldenDict instance started by this plugin after 15 minutes
+# without another query. Instances that were already running are never stopped.
+idle_exit = true
+idle_exit_secs = 900
 
 [settings]
 double_click_enabled = true

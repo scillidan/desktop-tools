@@ -38,7 +38,7 @@ impl Shell {
     fn install_hook(&self) -> Result<()> {
         kit::lowkey::set_bindings(&self.bindings);
         if !self.bindings.is_empty() {
-            kit::lowkey::install(WM_APP, HOOK_WAKEUP_BASE)?;
+            kit::lowkey::install_pass_through(WM_APP, HOOK_WAKEUP_BASE)?;
         }
         Ok(())
     }

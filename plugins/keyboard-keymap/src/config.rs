@@ -126,6 +126,22 @@ mod tests {
     }
 
     #[test]
+    fn sparse_patch_loads_overlapping_prefixes() {
+        let dir = test_dir("overlapping-prefixes");
+        std::fs::write(
+            dir.join(FILE_NAME),
+            "[keymap]\n\"#delta\" = \"δ\"\n\"#deltavar\" = \"δvar\"\n",
+        )
+        .unwrap();
+        let (_, mut engine) = load_from(dir.clone()).unwrap();
+        assert_eq!(type_text(&mut engine, "#delta").unwrap().replacement, "δ");
+        assert_eq!(engine.push('v'), None);
+        assert_eq!(engine.push('a'), None);
+        assert_eq!(engine.push('r').unwrap().replacement, "δvar");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn sparse_patch_inherits_defaults_and_false_disables_one() {
         let dir = test_dir("sparse");
         let path = dir.join(FILE_NAME);
