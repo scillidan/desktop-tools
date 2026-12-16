@@ -2,7 +2,7 @@
 
 Windows desktop tools, merged into one Cargo workspace. Functional domains are **window / screen / keyboard / taskbar**. A domain is a code, configuration and menu boundary, not necessarily a separate process. Native tools appear before external integrations in documentation, code registration and tray menus.
 
-Authors: Kimi-K3.1-Pro🧙‍♂️, scillidan🤡
+Authors: Kimi-K3.1-Pro🧙, scillidan🤡
 
 ## Status
 
