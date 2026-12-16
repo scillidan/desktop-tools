@@ -33,7 +33,7 @@ members = [
 version = "0.6.1"
 edition = "2021"
 license = "MIT"
-authors = ["AI🧙‍♂️", "scillidan🤡"]
+authors = ["AI🧙", "scillidan🤡"]
 
 [workspace.dependencies]
 anyhow = "1"
