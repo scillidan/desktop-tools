@@ -436,3 +436,50 @@ The host and other plugins are intentionally stopped. The staged standalone Scre
 - [ ] Physically repeat App Toggle focus/return and swapWindows focus. Automated
       focus assertions remain unverified because this background agent receives
       `SetForegroundWindow was refused`; no foreground-compatibility fix is claimed.
+
+## Window CLI, Start Up and stability follow-up — 
+
+- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings
+      denied, release and staging: 379 passed / 0 failed / 11 ignored across 63
+      suites. Five final staged CLI failure-path checks passed in an isolated
+      profile: invalid argument combinations, wait limit, strict missing PID and
+      arbitrary coordinates. Generated Start Up/Rectangle references also passed.
+- [ ] From the final staged `window-tools.exe`, verify a foreground Rectangle
+      one-shot and `--action moveToCenter --pid <new-pid> --wait-ms 5000`.
+      A nonexistent/windowless PID must fail without touching foreground or
+      last-active windows. Confirm `--pid` without `--action`, `--wait-ms`
+      without `--pid`, values above 60000 and arbitrary coordinates are rejected.
+- [ ] Rectangle: start a configured app and open a second main window. Both new
+      windows receive the configured preset once; pre-existing windows, later
+      manual moves and new tabs remain untouched. Switch desktops after a
+      `desktop = "current"` placement and confirm the window does not follow.
+      Test dragged-out tabs per target app and record that generic Win32 cannot
+      guarantee distinguishing them from ordinary new top-level windows.
+- [ ] Fully exit Sublime Text, then launch the configured `sublime_text.exe`
+      directly. Its new window must move to the currently viewed desktop once,
+      including when Sublime would otherwise reopen on its last-used desktop.
+- [ ] Start Up: configure two disposable test apps with distinct Rectangle
+      presets/desktops. Press and hold `Ctrl+Alt+Win+F11`; exactly one instance
+      of each starts and receives its Start Up placement. A second main window
+      uses Rectangle instead. A second batch safely closes every matching old
+      instance before opening one replacement; no `taskkill /F` or force-kill.
+- [ ] Start Up failure safety: leave an unsaved-changes prompt open, deny process
+      path inspection where practical, and exercise a close timeout. Each case
+      must leave the old process alone or still running, report the failure, and
+      launch no duplicate. Repeated hotkeys during an active batch do nothing.
+- [ ] App Toggle: with no WezTerm window, launch through its real hotkey and
+      compare the initial shell directory with an ordinary `wezterm-gui.exe`
+      launch. Repeat with an existing/minimized window to check no new copy.
+- [ ] Quick Switch: exercise automatic and manual navigation in the actual
+      native Open/Save dialogs that previously failed. Verify the whole folder
+      path is read back, Enter targets the file-name Edit rather than the
+      address bar, and an existing file-name argument is restored afterward.
+      Record each tested app; do not sign off non-native or inaccessible dialogs.
+- [ ] Keyboard Switch: with Swap ESC/CapsLock enabled, create a latched native
+      CapsLock state and Restart the plugin. Verify CapsLock is cleared before
+      normal input resumes, CapsLock sends one Esc, Esc switches layout, and
+      repeated Restart does not leave uppercase input latched.
+- [ ] Repeat the relevant hosted and standalone checks from one staged build,
+      restart the real host/plugins, and record executable paths. Unit/IPC
+      probes alone are not acceptance for global hotkeys, dialogs, process
+      closing, working directories, virtual desktops or CapsLock state.

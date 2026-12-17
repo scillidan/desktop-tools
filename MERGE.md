@@ -619,6 +619,13 @@ This is the canonical follow-up queue. `CHECKLIST.md` retains physical acceptanc
 - [ ] Review policy defaults separately before changing them: forced US layout on focus change, the 66-entry Shell Keys suppression list and automatic Taskbar centering all change a fresh system without an explicit feature gesture. Decide whether each remaining item needs an opt-in setting or a disabled-by-default plugin; do not hide that policy decision inside the example cleanup.
 - [ ] Add fresh-profile assertions for the selected policy: no active user-specific executable paths, dictionary groups or text replacements. Existing profiles and their accepted hotkeys remain unchanged.
 
+### Window CLI, Start Up and new-window rules (implemented)
+
+- [x] `window-tools --action` remains the one-shot CLI; Rectangle placement uses existing preset names only. Explicit `--pid` never falls back to another window, `--wait-ms` is bounded to 60 seconds, and the effective layered config is loaded before dispatch.
+- [x] Rectangle `[apps.<name>]` rules match canonical executable paths and place only newly appearing main windows, without writing Undo or disturbing interactive cycles. `desktop = "current"` is one-shot, and the default Sublime rule uses only that setting. Generic Win32 cannot reliably exclude a manually dragged-out tab from other new top-level windows; do not add title/coordinate/timing guesses.
+- [x] Start Up owns no applications by default and uses `Ctrl+Alt+Win+F11`. Exact-path process enumeration and normal `WM_CLOSE` requests precede any restart; access/query/close failures or timeout never launch a duplicate, and no force-kill API is permitted. A batch owns only its newly reported Ready window for priority over Rectangle; later windows use Rectangle. Active jobs survive Suspend so an already closed app can finish reopening.
+- [x] WezTerm's default launch args are empty, Quick Switch follows the native AHK file-name-control chain rather than trial-and-error control probing, and Keyboard Switch clears and verifies stale native CapsLock before installing its swap hook on startup/Restart. Physical acceptance remains separate in `CHECKLIST.md`.
+
 ### Multi-step hotkeys (implemented)
 
 - [x] Kit owns a platform-independent `SequenceSet`: explicit combos are separated by `>`, each step requires Ctrl/Alt/Win, consecutive steps have a 400 ms window, and duplicate/prefix-ambiguous sequences and single/multi conflicts are rejected. Unique combos are registered once, auto-repeat is disabled, and pending state can be reset. Tests cover double-press, timeout, three-step/shared-prefix dispatch, invalid plain keys and reset.
