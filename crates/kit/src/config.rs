@@ -492,9 +492,16 @@ mod tests {
             resolve_profile_dir(&[], None, &exe, Some(&app_data)).unwrap(),
             portable
         );
+        let env_profile = root.join("env-profile");
         assert_eq!(
-            resolve_profile_dir(&[], Some("E:/env"), &exe, Some(&app_data)).unwrap(),
-            PathBuf::from("E:/env")
+            resolve_profile_dir(
+                &[],
+                Some(env_profile.to_str().unwrap()),
+                &exe,
+                Some(&app_data),
+            )
+            .unwrap(),
+            env_profile
         );
 
         let standard_exe = root.join("standard-app");
@@ -510,15 +517,26 @@ mod tests {
             standard
         );
 
-        let args = vec!["--profile".to_string(), "D:/cfg".to_string()];
+        let cli_profile = root.join("cli-profile");
+        let args = vec![
+            "--profile".to_string(),
+            cli_profile.to_str().unwrap().to_string(),
+        ];
         assert_eq!(
-            resolve_profile_dir(&args, Some("E:/env"), &exe, Some(&app_data)).unwrap(),
-            PathBuf::from("D:/cfg")
+            resolve_profile_dir(
+                &args,
+                Some(env_profile.to_str().unwrap()),
+                &exe,
+                Some(&app_data),
+            )
+            .unwrap(),
+            cli_profile
         );
-        let args = vec!["--profile=D:/cfg2".to_string()];
+        let cli_profile_2 = root.join("cli-profile-2");
+        let args = vec![format!("--profile={}", cli_profile_2.display())];
         assert_eq!(
             resolve_profile_dir(&args, None, &exe, Some(&app_data)).unwrap(),
-            PathBuf::from("D:/cfg2")
+            cli_profile_2
         );
 
         assert!(resolve_profile_dir(&["--profile".to_string()], None, &exe, None).is_err());
