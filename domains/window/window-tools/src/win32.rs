@@ -160,6 +160,14 @@ fn normalized_exe_path(path: &Path) -> String {
         .to_lowercase()
 }
 
+fn configured_executable_matches(actual: &Path, configured: &Path) -> bool {
+    if kit::config::is_executable_name(configured) {
+        return image_basename(&actual.to_string_lossy())
+            .eq_ignore_ascii_case(&configured.to_string_lossy());
+    }
+    normalized_exe_path(actual) == normalized_exe_path(configured)
+}
+
 /// All matching instances, with access failures surfaced rather than mistaken
 /// for "not running" (which could otherwise launch a duplicate).
 fn matching_processes(exe: &Path) -> Result<Vec<u32>> {
@@ -246,26 +254,26 @@ fn close_matching_processes(exe: &Path, pids: &[u32]) -> Result<()> {
     Ok(())
 }
 
-/// Match the complete executable path, not a basename or a process owned by a
-/// different installation of the same application.
+/// Match an executable image name across installs, or a configured absolute
+/// path exactly. Start Up separately retains exact-path process enumeration.
 fn same_executable_windows(exe: &Path) -> Vec<WinId> {
     struct Ctx {
-        exe: String,
+        exe: PathBuf,
         out: Vec<WinId>,
     }
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
         let ctx = &mut *(lparam.0 as *mut Ctx);
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        let matches =
-            process_image_path(pid).is_some_and(|path| normalized_exe_path(&path) == ctx.exe);
+        let matches = process_image_path(pid)
+            .is_some_and(|path| configured_executable_matches(&path, &ctx.exe));
         if restorable(hwnd) && matches {
             ctx.out.push(id_of(hwnd));
         }
         windows::Win32::Foundation::BOOL(1)
     }
     let mut ctx = Ctx {
-        exe: normalized_exe_path(exe),
+        exe: exe.to_path_buf(),
         out: Vec::new(),
     };
     unsafe {
@@ -352,6 +360,27 @@ mod tests {
             "wezterm-gui.exe"
         );
         assert_eq!(image_basename("wezterm-gui.exe"), "wezterm-gui.exe");
+    }
+
+    #[test]
+    fn executable_names_match_across_installs_but_absolute_paths_stay_exact() {
+        let actual = Path::new(r"D:\Programs\WezTerm\wezterm-gui.exe");
+        assert!(configured_executable_matches(
+            actual,
+            Path::new("WEZTERM-GUI.exe")
+        ));
+        assert!(!configured_executable_matches(
+            actual,
+            Path::new("doublecmd.exe")
+        ));
+        assert!(configured_executable_matches(
+            actual,
+            Path::new(r"d:\programs\wezterm\WEZTERM-GUI.exe")
+        ));
+        assert!(!configured_executable_matches(
+            actual,
+            Path::new(r"C:\Other\wezterm-gui.exe")
+        ));
     }
 
     /// A small real window for the desktop-integration tests.
@@ -966,8 +995,7 @@ impl Platform for Win32 {
     fn same_executable(&self, id: WinId, exe: &Path) -> bool {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(hwnd_of(id), Some(&mut pid)) };
-        process_image_path(pid)
-            .is_some_and(|path| normalized_exe_path(&path) == normalized_exe_path(exe))
+        process_image_path(pid).is_some_and(|path| configured_executable_matches(&path, exe))
     }
 
     fn processes(&self, exe: &Path) -> Result<Vec<u32>> {

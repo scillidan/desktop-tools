@@ -18,14 +18,28 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn missing_executable(&self) -> Option<&Path> {
-        if !self.exe.is_file() {
+        if !kit::config::is_executable_name(&self.exe) && !self.exe.is_file() {
             Some(&self.exe)
-        } else if !self.command.is_file() {
+        } else if find_executable(&self.command).is_none() {
             Some(&self.command)
         } else {
             None
         }
     }
+}
+
+fn find_executable(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    if !kit::config::is_executable_name(path) {
+        return None;
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join(path))
+            .find(|candidate| candidate.is_file())
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -62,10 +76,12 @@ struct RawApp {
 
 impl RawApp {
     fn parse(self) -> Result<AppConfig> {
-        let exe = expand_app_path(&self.exe);
-        let command = expand_app_path(self.command.as_ref().unwrap_or(&exe));
-        if !exe.is_absolute() || !command.is_absolute() {
-            bail!("app exe and command must be absolute paths");
+        let exe = kit::config::expand_app_path(&self.exe);
+        let command = kit::config::expand_app_path(self.command.as_ref().unwrap_or(&exe));
+        for path in [&exe, &command] {
+            if !path.is_absolute() && !kit::config::is_executable_name(path) {
+                bail!("app exe and command must be absolute paths or executable file names");
+            }
         }
         Ok(AppConfig {
             exe,
@@ -73,18 +89,6 @@ impl RawApp {
             args: self.args,
         })
     }
-}
-
-fn expand_app_path(path: &Path) -> PathBuf {
-    let expanded = kit::config::expand_env(&path.to_string_lossy());
-    let Ok(profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) else {
-        return PathBuf::from(expanded);
-    };
-    // Scoop's default root needs no SCOOP variable; custom roots provide it.
-    let scoop = Path::new(&profile).join("Scoop");
-    let expanded = expanded.replacen("${env:SCOOP}", &scoop.to_string_lossy(), 1);
-    // On Unix, HOME supplies the profile when USERPROFILE is unavailable.
-    PathBuf::from(expanded.replacen("${env:USERPROFILE}", &profile, 1))
 }
 
 pub fn parse(text: &str) -> Result<Config> {
@@ -144,7 +148,7 @@ pub fn render(config: &Config) -> String {
         ));
     }
     format!(
-        "# Focus or launch applications. `exe` identifies the exact install.\n{}\n{}\n{}",
+        "# Focus or launch applications. `exe` is an install path or image name.\n{}\n{}\n{}",
         bindings,
         render_app("wezterm", &config.wezterm),
         render_app("doubleCommander", &config.double_commander),
@@ -156,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_have_expected_bindings_and_exact_paths() {
+    fn defaults_have_expected_bindings_and_portable_executables() {
         let cfg = Config::default();
         assert_eq!(cfg.bindings.len(), 2);
         assert!(cfg
@@ -167,32 +171,12 @@ mod tests {
             .bindings
             .iter()
             .any(|b| b.combo == "win+e".parse().unwrap() && b.action == AppKind::DoubleCommander));
-        let scoop = std::env::var_os("SCOOP")
-            .map(PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("USERPROFILE")
-                    .or_else(|| std::env::var_os("HOME"))
-                    .map(|profile| PathBuf::from(profile).join("Scoop"))
-            })
-            .expect("Scoop root or user profile");
-        assert_eq!(
-            cfg.wezterm.exe,
-            PathBuf::from(format!(
-                r"{}\apps\wezterm\current\wezterm-gui.exe",
-                scoop.display()
-            ))
-        );
-        assert_eq!(
-            cfg.double_commander.exe,
-            PathBuf::from(format!(
-                r"{}\apps\doublecmd\current\doublecmd.exe",
-                scoop.display()
-            ))
-        );
+        assert_eq!(cfg.wezterm.exe, PathBuf::from("wezterm-gui.exe"));
+        assert_eq!(cfg.wezterm.command, cfg.wezterm.exe);
+        assert_eq!(cfg.double_commander.exe, PathBuf::from("doublecmd.exe"));
+        assert_eq!(cfg.double_commander.command, cfg.double_commander.exe);
         assert!(cfg.wezterm.args.is_empty());
-
-        assert!(DEFAULT_CONFIG.contains("${env:SCOOP}"));
-        assert!(parse(&DEFAULT_CONFIG.replace("${env:SCOOP}", "$SCOOP")).is_err());
+        assert!(!DEFAULT_CONFIG.contains("${env:SCOOP}"));
     }
 
     #[test]
@@ -227,13 +211,16 @@ mod tests {
         assert_eq!(app.missing_executable(), Some(missing.as_path()));
         app.command = existing;
         assert_eq!(app.missing_executable(), None);
+        app.exe = PathBuf::from("installed-anywhere.exe");
+        assert_eq!(app.missing_executable(), None);
     }
 
     #[test]
     fn rejects_relative_paths_and_unknown_actions() {
-        assert!(
-            parse("[wezterm]\nexe='one.exe'\n[doubleCommander]\nexe='C:\\Two\\two.exe'\n").is_err()
-        );
+        assert!(parse(
+            "[wezterm]\nexe='apps\\one.exe'\n[doubleCommander]\nexe='C:\\Two\\two.exe'\n"
+        )
+        .is_err());
         assert!(parse(
             "[bindings]\n'ctrl+f9'='other'\n\
              [wezterm]\nexe='C:\\One\\one.exe'\n\

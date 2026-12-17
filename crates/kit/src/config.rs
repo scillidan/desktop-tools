@@ -423,6 +423,11 @@ pub fn expand_app_path(path: &Path) -> PathBuf {
     PathBuf::from(expanded.replacen("${env:USERPROFILE}", &profile, 1))
 }
 
+/// Whether this is one executable file name rather than a path to an install.
+pub fn is_executable_name(path: &Path) -> bool {
+    !path.as_os_str().is_empty() && path.file_name() == Some(path.as_os_str())
+}
+
 /// Spawn a fresh copy with the same profile override, then let the caller quit.
 pub fn restart_self() {
     let Ok(me) = std::env::current_exe() else {
@@ -559,6 +564,14 @@ mod tests {
             "${env:}/${env:1BAD}/${env:BROKEN"
         );
         std::env::remove_var(name);
+    }
+
+    #[test]
+    fn executable_names_are_not_relative_paths() {
+        assert!(is_executable_name(Path::new("wezterm-gui.exe")));
+        assert!(!is_executable_name(Path::new("apps/wezterm-gui.exe")));
+        assert!(!is_executable_name(Path::new(r"C:\Apps\wezterm-gui.exe")));
+        assert!(!is_executable_name(Path::new("")));
     }
 
     #[test]

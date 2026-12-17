@@ -1,14 +1,15 @@
-# Focus or launch applications. `exe` must identify the exact install.
+# Focus or launch applications. Bare names match any install and launch via PATH.
+# Use absolute `exe`/`command` paths to select one installation explicitly.
 [bindings]
 'ctrl+`' = 'wezterm'
 'win+e' = 'doubleCommander'
 
 [wezterm]
-exe = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
-command = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
+exe = 'wezterm-gui.exe'
+command = 'wezterm-gui.exe'
 args = []
 
 [doubleCommander]
-exe = '${env:SCOOP}\apps\doublecmd\current\doublecmd.exe'
-command = '${env:SCOOP}\apps\doublecmd\current\doublecmd.exe'
+exe = 'doublecmd.exe'
+command = 'doublecmd.exe'
 args = []

@@ -87,7 +87,10 @@ fn parse_apps(value: Option<toml::Value>) -> Result<BTreeMap<String, AppRule>> {
             .and_then(toml::Value::as_str)
             .with_context(|| format!("[apps.{name}].exe must be a path string"))?;
         let exe = kit::config::expand_app_path(std::path::Path::new(exe));
-        anyhow::ensure!(exe.is_absolute(), "[apps.{name}].exe must be absolute");
+        anyhow::ensure!(
+            exe.is_absolute() || kit::config::is_executable_name(&exe),
+            "[apps.{name}].exe must be absolute or an executable file name"
+        );
         let place = rule
             .get("place")
             .map(|value| {
@@ -173,6 +176,10 @@ mod tests {
             Some(DesktopTarget::Current)
         );
         assert_eq!(defaults.apps["sublime"].place, None);
+        assert_eq!(
+            defaults.apps["sublime"].exe,
+            PathBuf::from("sublime_text.exe")
+        );
         let disabled =
             kit::config::merge_hotkey_toml(DEFAULT_CONFIG, "apps.sublime = false").unwrap();
         assert!(parse(&disabled).unwrap().apps.is_empty());
@@ -206,6 +213,7 @@ desktop = 2
     #[test]
     fn rejects_empty_or_stateful_window_rules() {
         assert!(parse("[apps.empty]\nexe = 'C:\\empty.exe'").is_err());
+        assert!(parse("[apps.bad]\nexe = 'apps\\bad.exe'\nplace = 'moveToLeft'").is_err());
         assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\nplace = 'swapWindows'").is_err());
         assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\ndesktop = 10").is_err());
     }

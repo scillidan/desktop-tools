@@ -16,7 +16,7 @@ gap = 0
 # New main windows only; existing windows and new tabs are not rearranged.
 # `desktop = "current"` applies once when the window appears.
 [apps.sublime]
-exe = '${env:SCOOP}\apps\sublime-text\current\sublime_text.exe'
+exe = 'sublime_text.exe'
 desktop = "current"
 
 # Add `place = "moveToCenter"` (or another preset above) to position new windows.
