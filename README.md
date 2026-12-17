@@ -38,12 +38,12 @@ Native window/screen/keyboard/taskbar tools first, then external GoldenDict inte
 - `window-quick-switch`: file-dialog folder tracking and navigation;
 - `window-virtual-desktops`: native virtual desktops;
 - `window-start-up`: start or gracefully restart a configured application set;
-- `window-app-toggle` (external, after native modules): focus or launch the exact
-  configured Double Commander/WezTerm installation via `window-app-toggle.toml`;
+- `window-app-toggle` (external, after native modules): focus or launch the
+  configured Double Commander/WezTerm application via `window-app-toggle.toml`;
 - `window-core`: internal domain primitives and narrow query interfaces;
 - `window-tools`: composition root, hooks, configuration, CLI, host IPC and tray.
 
-The modules share suspend/reload/undo and do not add independent processes or per-module Enable/Restart switches. App Toggle matches canonical full executable paths (including Scoop `current` aliases), restores minimized targets and returns to the previous window before minimizing the current target. WezTerm selects the topmost existing window rather than cycling; its default `args = []` no longer passes the daemon's `--cwd.` override. Its ordinary hotkey uses no-repeat registration; `Win+E` uses the low-level hook to suppress Explorer and auto-repeat. A binding is skipped with a warning when its configured executable or launcher is absent, so it cannot swallow the key for an unavailable target. Shell Keys retains its other 66 default suppressions and no longer owns `Win+E`. Rectangle's `swapWindows` action selects two eligible windows, exchanges their complete visible/outer rectangles and restores both with one Undo. Bare Esc or 15 seconds cancels the armed selection; Reload/Suspend/Quit also cancel it. The approved default is `Ctrl+Win+Alt+X`; custom bindings belong in `window-rectangle.toml`. Existing configuration files are not rewritten by upgrades.
+The modules share suspend/reload/undo and do not add independent processes or per-module Enable/Restart switches. App Toggle defaults to bare `wezterm-gui.exe` and `doublecmd.exe` image names, matching any installation and launching through PATH. An absolute `exe` instead restricts matching to that canonical installation (including Scoop `current` aliases); an absolute `command` supports applications not on PATH., restores minimized targets and returns to the previous window before minimizing the current target. WezTerm selects the topmost existing window rather than cycling; its default `args = []` no longer passes the daemon's `--cwd.` override. Its ordinary hotkey uses no-repeat registration; `Win+E` uses the low-level hook to suppress Explorer and auto-repeat. A binding is skipped with a warning when its configured executable or launcher is absent, so it cannot swallow the key for an unavailable target. Shell Keys retains its other 66 default suppressions and no longer owns `Win+E`. Rectangle's `swapWindows` action selects two eligible windows, exchanges their complete visible/outer rectangles and restores both with one Undo. Bare Esc or 15 seconds cancels the armed selection; Reload/Suspend/Quit also cancel it. The approved default is `Ctrl+Win+Alt+X`; custom bindings belong in `window-rectangle.toml`. Existing configuration files are not rewritten by upgrades.
 
 Quick Switch watches the latest file-manager folder but navigates a native `#32770` file dialog only once per activation. It follows the AHK QuickSwitch control chain: identify `Button1`/`Edit1`, focus the file-name Edit rather than the address bar, set and read back its complete text, then send Enter to that control. Success or failure does not trigger another automatic attempt until focus leaves and returns to that dialog; the manual `fileDialog` binding remains available. Custom/non-native dialogs and dialogs that reject control access are not claimed as supported. Shell Keys documents the Windows function of every default suppression inline in `keyboard-shell.toml` without changing the binding set.
 
@@ -64,12 +64,12 @@ Rectangle can also place a matching application's new main window once:
 
 ```toml
 [apps.sublime]
-exe = '${env:SCOOP}\apps\sublime-text\current\sublime_text.exe'
+exe = 'sublime_text.exe'
 place = 'moveToCenter' # optional; any Rectangle placement except swapWindows
 desktop = 'current'    # optional; or a desktop number 1..9
 ```
 
-The shipped default gives Sublime only `desktop = 'current'`; set `apps.sublime = false` in the user patch to disable it. Existing windows at daemon startup and new tabs are not rearranged. `desktop = 'current'` moves the window only when it appears and does not follow later desktop switches. Automatic placement does not add Undo history or change the interactive half-screen cycling state. Generic Win32 events cannot reliably distinguish an ordinary new window from a tab the user dragged out into a new top-level window, so the latter may also match; no title, coordinate or timing heuristic is used.
+Rectangle accepts a bare executable image name to match any installation, or an absolute path to match only one. The shipped default gives Sublime only `desktop = 'current'`; set `apps.sublime = false` in the user patch to disable it. Existing windows at daemon startup and new tabs are not rearranged. `desktop = 'current'` moves the window only when it appears and does not follow later desktop switches. Automatic placement does not add Undo history or change the interactive half-screen cycling state. Generic Win32 events cannot reliably distinguish an ordinary new window from a tab the user dragged out into a new top-level window, so the latter may also match; no title, coordinate or timing heuristic is used.
 
 Start Up is configured in `window-start-up.toml`. The default contains only `Ctrl+Alt+Win+F11` and no applications:
 
@@ -78,14 +78,14 @@ Start Up is configured in `window-start-up.toml`. The default contains only `Ctr
 'ctrl+alt+win+f11' = 'startUp'
 
 [apps.wezterm]
-exe = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
+exe = 'C:\path\to\wezterm-gui.exe'
 args = []
 place = 'moveToLeft'
 desktop = 'current'
 # command = 'C:\absolute\optional-launcher.exe' # defaults to exe
 ```
 
-The hotkey launches every configured app, or sends normal `WM_CLOSE` requests to all instances whose canonical executable path matches `exe`, waits for them to exit, and then launches one replacement. It never force-kills a process. A save prompt, inaccessible process path, missing closable main window, failed close/exit query, or five-second close timeout cancels that app's restart without launching a duplicate. After launch, Start Up waits up to 15 seconds for one new usable main window and applies its own placement before Rectangle. Later windows of that app belong to Rectangle. Repeated hotkeys cannot start another batch while close/launch work is still active; errors are logged and reflected in tray/host status.
+Start Up requires absolute executable paths so graceful restart cannot close a same-named different installation. The hotkey launches every configured app, or sends normal `WM_CLOSE` requests to all instances whose canonical executable path matches `exe`, waits for them to exit, and then launches one replacement. It never force-kills a process. A save prompt, inaccessible process path, missing closable main window, failed close/exit query, or five-second close timeout cancels that app's restart without launching a duplicate. After launch, Start Up waits up to 15 seconds for one new usable main window and applies its own placement before Rectangle. Later windows of that app belong to Rectangle. Repeated hotkeys cannot start another batch while close/launch work is still active; errors are logged and reflected in tray/host status.
 
 `screen-tools` retains the frame, Draw, Capture, OCR, Record and Flameshot handoff behavior from Screen Tools. Hosted mode has no second tray or legacy Quit hotkey and uses the original Win32 loop with a custom IPC wakeup. Suspend releases Screen hotkeys without changing Window/Keyboard/Taskbar. During Flameshot handoff, Screen releases its global hotkeys except Power so the external editor receives its own shortcuts, and reuses an existing Flameshot daemon. Hosted notifications use the host; standalone retains its own tray. Recording and audio live in `screen-record`; monitor power and window recovery live in `screen-power`; pixel capture, clipboard and PNG operations live in `screen-capture`; recognition, text layout, external engines and automatic OCR live in `screen-ocr`; frames, selection, OCR masks, pins and virtual-desktop frame coordination live in `screen-draw`; external annotation process/session handling lives in `flameshot-handoff`, with Frame visibility callbacks kept in Draw. Extraction preserves one process and coordinated capture/overlay/recording lifecycle. Global actions that require a visible Frame return their complete key chord to the foreground application when no Frame is visible; Power and external Flameshot handoff remain independent. A focused Pin uses its original pixels: `Ctrl+C` copies and closes the Pin/Frame, `Ctrl+S` opens Save As, and `Ctrl+Shift+S` quick-saves; saving keeps the Pin.
 

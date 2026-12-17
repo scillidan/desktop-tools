@@ -483,3 +483,19 @@ The host and other plugins are intentionally stopped. The staged standalone Scre
       restart the real host/plugins, and record executable paths. Unit/IPC
       probes alone are not acceptance for global hotkeys, dialogs, process
       closing, working directories, virtual desktops or CapsLock state.
+
+## Portable executable defaults — 
+
+- [x] App Toggle and Rectangle defaults use bare executable image names instead
+      of installation-specific Scoop paths. Bare names match across installs;
+      absolute paths retain exact canonical matching. Start Up still requires
+      absolute paths for safe process closing, and Screen OCR no longer contains
+      a machine-specific `%SCOOP%` fallback.
+- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings
+      denied, release and staging: 381 passed / 0 failed / 11 ignored across 63
+      suites. Regression tests cover portable defaults, rejection of relative
+      paths, image-name matching and exact-path process enumeration.
+- [ ] Physically verify App Toggle launch/focus through a PATH shim and through
+      an absolute non-Scoop installation override. Verify the default Sublime
+      Rectangle rule with the actual installed location. PATH discovery and
+      cross-install image-name matching are not physical acceptance by themselves.
