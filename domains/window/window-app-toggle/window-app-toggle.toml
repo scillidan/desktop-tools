@@ -6,7 +6,7 @@
 [wezterm]
 exe = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
 command = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
-args = ["start", "--cwd", "."]
+args = []
 
 [doubleCommander]
 exe = '${env:SCOOP}\apps\doublecmd\current\doublecmd.exe'

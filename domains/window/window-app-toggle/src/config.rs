@@ -189,7 +189,7 @@ mod tests {
                 scoop.display()
             ))
         );
-        assert_eq!(cfg.wezterm.args, ["start", "--cwd", "."]);
+        assert!(cfg.wezterm.args.is_empty());
 
         assert!(DEFAULT_CONFIG.contains("${env:SCOOP}"));
         assert!(parse(&DEFAULT_CONFIG.replace("${env:SCOOP}", "$SCOOP")).is_err());
