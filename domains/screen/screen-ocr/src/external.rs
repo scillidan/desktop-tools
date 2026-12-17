@@ -330,7 +330,6 @@ fn executable(name: &str) -> Option<PathBuf> {
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         roots.push(PathBuf::from(profile).join("scoop"));
     }
-    roots.push(PathBuf::from(r"${env:SCOOP}"));
     roots
         .into_iter()
         .map(|root| root.join("shims").join(&file))
