@@ -193,6 +193,58 @@ fn validate_defined_layouts(defined: &[DefinedLayout], installed: &[isize]) -> a
     Ok(())
 }
 
+/// GetKeyState's low bit is the toggle state; the high bit is physical key-down.
+#[cfg(windows)]
+fn capslock_toggle_on(state: i16) -> bool {
+    state & 1 != 0
+}
+
+#[cfg(windows)]
+fn clear_native_capslock() -> anyhow::Result<()> {
+    use windows::Win32::Foundation::GetLastError;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+    let initial = unsafe { GetKeyState(VK_CAPITAL.0 as i32) };
+    if !capslock_toggle_on(initial) {
+        return Ok(());
+    }
+
+    fn input(flags: KEYBD_EVENT_FLAGS) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VK_CAPITAL,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    let inputs = [input(KEYBD_EVENT_FLAGS(0)), input(KEYEVENTF_KEYUP)];
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent != inputs.len() as u32 {
+        let error = unsafe { GetLastError() };
+        anyhow::bail!(
+            "failed to clear native CapsLock before installing swap hook: SendInput inserted {sent}/{} events (GetLastError={})",
+            inputs.len(),
+            error.0
+        );
+    }
+
+    let remaining = unsafe { GetKeyState(VK_CAPITAL.0 as i32) };
+    if capslock_toggle_on(remaining) {
+        anyhow::bail!(
+            "failed to clear native CapsLock before installing swap hook: toggle remained on after SendInput (state={remaining:#06x})"
+        );
+    }
+    debug_log("native CapsLock toggle cleared before installing swap hook");
+    Ok(())
+}
+
 /// Low-level CapsLock/Esc hook. The hook only classifies and posts; the main
 /// thread performs layout changes and SendInput.
 #[cfg(windows)]
@@ -313,6 +365,9 @@ fn run() -> anyhow::Result<()> {
         config_path.display()
     ));
     let _swap_hook = if is_capslock {
+        if swap_esc {
+            clear_native_capslock()?;
+        }
         Some(swap_hook::install()?)
     } else {
         None
@@ -829,6 +884,14 @@ mod tests {
         assert_eq!(replaced.matches("switch_mode =").count(), 1);
         let appended = upsert_setting("# sparse\n", "swap_esc_caps", "false");
         assert!(appended.contains("[settings]\nswap_esc_caps = false\n"));
+    }
+
+    #[test]
+    fn capslock_recovery_uses_toggle_bit_not_physical_key_down() {
+        assert!(!capslock_toggle_on(0));
+        assert!(!capslock_toggle_on(i16::MIN));
+        assert!(capslock_toggle_on(1));
+        assert!(capslock_toggle_on(i16::MIN | 1));
     }
 
     #[test]
