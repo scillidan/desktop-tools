@@ -1,11 +1,11 @@
 //! Put Save/Open dialogs into Explorer's current folder (Windows only).
 //!
 //! A 250 ms timer watches the foreground window: an Explorer window refreshes
-//! the remembered folder, a newly activated file dialog (class `#32770` with an
-//! `Edit`, `ToolbarWindow32` and a shell view) is navigated there once through
-//! its file name box (path, Enter). Leaving and returning to the dialog
-//! permits one new attempt; there is no periodic address-bar refresh. Only the
-//! most recently active Explorer window is used, like QuickSwitch's auto mode.
+//! the remembered folder, a newly activated native file dialog (`#32770`) is
+//! navigated there once through its file name box. Leaving and returning to the
+//! dialog permits one new attempt; there is no periodic address-bar refresh.
+//! Only the most recently active Explorer window is used, like QuickSwitch's
+//! auto mode.
 
 pub mod config;
 
@@ -15,18 +15,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use windows::core::{w, Interface, GUID, PCWSTR, PWSTR};
+use windows::core::{Interface, GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    KEYEVENTF_UNICODE, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_RETURN,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_RETURN};
 use windows::Win32::UI::Shell::{IShellWindows, IWebBrowser2, PathCreateFromUrlW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetClassNameW, GetForegroundWindow, SendMessageTimeoutW, SetForegroundWindow,
-    SMTO_ABORTIFHUNG,
+    EnumChildWindows, GetClassNameW, GetForegroundWindow, GetParent, SendMessageTimeoutW,
+    SetForegroundWindow, SMTO_ABORTIFHUNG,
 };
 
 const CLSID_SHELL_WINDOWS: GUID = GUID::from_u128(0x9BA05972_F6A8_11CF_A442_00A0C90A8F39);
@@ -201,29 +198,113 @@ fn class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..len.max(0) as usize])
 }
 
-/// Rough file-dialog check from QuickSwitch: a message box has none of these.
-fn is_file_dialog(dialog: HWND) -> bool {
-    let mut found = [false; 4];
+#[derive(Debug, PartialEq, Eq)]
+struct CapturedControl {
+    hwnd: isize,
+    parent: isize,
+    class: String,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct DialogControls {
+    edit1: Option<isize>,
+    button1: Option<isize>,
+    filename_edit: Option<isize>,
+    has_toolbar: bool,
+    has_shell_view: bool,
+}
+
+impl DialogControls {
+    fn is_file_dialog(&self) -> bool {
+        // AHK uses Button1/Edit1, with Edit1 required. Keep the old shell
+        // markers as an alternative so native dialogs without Button1 still work.
+        self.edit1.is_some()
+            && (self.button1.is_some() || (self.has_toolbar && self.has_shell_view))
+    }
+}
+
+fn classify_dialog_controls(dialog: isize, controls: &[CapturedControl]) -> DialogControls {
+    // EnumChildWindows order determines AHK's per-class ClassNN occurrence.
+    let edit1 = controls.iter().find(|c| c.class == "Edit");
+    let button1 = controls.iter().find(|c| c.class == "Button");
+
+    // Preserve the previous direct ComboBoxEx32 -> ComboBox -> Edit chain. It
+    // distinguishes the file name box even if an address-bar Edit is Edit1.
+    let legacy_edit = controls
+        .iter()
+        .find(|c| c.parent == dialog && c.class == "ComboBoxEx32")
+        .and_then(|combo_ex| {
+            controls
+                .iter()
+                .find(|c| c.parent == combo_ex.hwnd && c.class == "ComboBox")
+        })
+        .and_then(|combo| {
+            controls
+                .iter()
+                .find(|c| c.parent == combo.hwnd && c.class == "Edit")
+        });
+    let filename_edit = legacy_edit
+        .filter(|edit| !is_address_bar(dialog, controls, edit))
+        .or_else(|| edit1.filter(|edit| !is_address_bar(dialog, controls, edit)))
+        .map(|edit| edit.hwnd);
+
+    DialogControls {
+        edit1: edit1.map(|c| c.hwnd),
+        button1: button1.map(|c| c.hwnd),
+        filename_edit,
+        has_toolbar: controls.iter().any(|c| c.class == "ToolbarWindow32"),
+        has_shell_view: controls
+            .iter()
+            .any(|c| matches!(c.class.as_str(), "DirectUIHWND" | "SysListView32")),
+    }
+}
+
+fn is_address_bar(dialog: isize, controls: &[CapturedControl], edit: &CapturedControl) -> bool {
+    let mut parent = edit.parent;
+    for _ in 0..controls.len() {
+        if parent == dialog {
+            return false;
+        }
+        let Some(ancestor) = controls.iter().find(|c| c.hwnd == parent) else {
+            // A disconnected capture is not a known file name control.
+            return true;
+        };
+        if matches!(
+            ancestor.class.as_str(),
+            "Address Band Root" | "ReBarWindow32" | "ToolbarWindow32"
+        ) {
+            return true;
+        }
+        parent = ancestor.parent;
+    }
+    // A malformed parent cycle must fail closed.
+    true
+}
+
+fn capture_dialog_controls(dialog: HWND) -> DialogControls {
+    let mut captured = Vec::new();
     unsafe {
         let _ = EnumChildWindows(
             Some(dialog),
-            Some(enum_child),
-            LPARAM(found.as_mut_ptr() as isize),
+            Some(capture_child),
+            LPARAM(&mut captured as *mut _ as isize),
         );
     }
-    found[0] && found[1] && (found[2] || found[3])
+    classify_dialog_controls(dialog.0 as isize, &captured)
 }
 
-unsafe extern "system" fn enum_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let found = unsafe { &mut *(lparam.0 as *mut [bool; 4]) };
-    match class_name(hwnd).as_str() {
-        "Edit" => found[0] = true,
-        "ToolbarWindow32" => found[1] = true,
-        "DirectUIHWND" => found[2] = true,
-        "SysListView32" => found[3] = true,
-        _ => {}
-    }
+unsafe extern "system" fn capture_child(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let controls = unsafe { &mut *(lparam.0 as *mut Vec<CapturedControl>) };
+    controls.push(CapturedControl {
+        hwnd: hwnd.0 as isize,
+        parent: unsafe { GetParent(hwnd) }.map_or(0, |parent| parent.0 as isize),
+        class: class_name(hwnd),
+    });
     BOOL(1)
+}
+
+fn is_file_dialog(dialog: HWND) -> bool {
+    class_name(dialog) == "#32770" && capture_dialog_controls(dialog).is_file_dialog()
 }
 
 /// Folder of the Explorer window with this HWND, via `ShellWindows`.
@@ -283,47 +364,34 @@ fn url_to_path(url: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(text))
 }
 
-/// Navigate the dialog through its File name box: focus it, type the folder
-/// with a trailing `\`, press Enter, then put the old name back. Typing (not
-/// SetWindowText) is what makes the dialog see a normal edit and commit it.
+/// Navigate the dialog like QuickSwitch: focus its File name box, set and
+/// verify the folder, send Enter directly to that control, then restore the
+/// original suggested name.
 fn fill_dialog(dialog: HWND, folder: &Path) -> Result<()> {
     unsafe {
         wait_modifiers_released();
         let _ = SetForegroundWindow(dialog);
         std::thread::sleep(Duration::from_millis(40));
         if GetForegroundWindow() != dialog {
-            // Never type into whatever window happens to be in front.
+            // Never change a control in whatever window happens to be in front.
             bail!("the dialog is not in front");
         }
-        let Some(edit) = filename_edit(dialog) else {
+        let Some(raw_edit) = capture_dialog_controls(dialog).filename_edit else {
             bail!("the dialog has no file name box");
         };
-        let old = control_text(edit);
+        let edit = HWND(raw_edit as *mut core::ffi::c_void);
+        let old = control_text(edit).context("cannot read the original file name")?;
         let mut target = folder.to_string_lossy().trim_end_matches('\\').to_string();
         target.push('\\');
 
         for _ in 0..2 {
             focus_control(dialog, edit);
-            std::thread::sleep(Duration::from_millis(60));
-            select_all(edit);
-            if !type_text(&target) {
-                bail!("cannot type the folder path into the dialog");
-            }
-            std::thread::sleep(Duration::from_millis(100));
-            if control_text(edit) == target {
-                if !send(&[key(VK_RETURN, false), key(VK_RETURN, true)]) {
-                    bail!("cannot press Enter in the dialog");
-                }
-                std::thread::sleep(Duration::from_millis(150));
-                // Put the suggested name back (an empty one clears the box).
+            set_control_text(edit, &target).context("cannot set the folder path")?;
+            if control_text(edit).context("cannot verify the folder path")? == target {
+                control_enter(edit).context("cannot press Enter in the dialog")?;
+                std::thread::sleep(Duration::from_millis(50));
                 focus_control(dialog, edit);
-                std::thread::sleep(Duration::from_millis(30));
-                select_all(edit);
-                if old.is_empty() {
-                    let _ = send(&[key(VK_DELETE, false), key(VK_DELETE, true)]);
-                } else {
-                    let _ = type_text(&old);
-                }
+                set_control_text(edit, &old).context("cannot restore the original file name")?;
                 return Ok(());
             }
         }
@@ -332,8 +400,27 @@ fn fill_dialog(dialog: HWND, folder: &Path) -> Result<()> {
 }
 
 /// A hung dialog must never hold the daemon (or its input hooks) indefinitely.
-unsafe fn send_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    unsafe { SendMessageTimeoutW(hwnd, msg, wparam, lparam, SMTO_ABORTIFHUNG, 250, None) }
+/// SendMessageTimeoutW returns delivery status separately from the message result.
+unsafe fn send_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Result<LRESULT> {
+    let mut result = 0usize;
+    let status = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            msg,
+            wparam,
+            lparam,
+            SMTO_ABORTIFHUNG,
+            250,
+            Some(&mut result),
+        )
+    };
+    if status.0 == 0 {
+        bail!(
+            "message {msg:#x} to window {:#x} failed or timed out",
+            hwnd.0 as isize
+        );
+    }
+    Ok(LRESULT(result as isize))
 }
 
 /// Focus a control inside a dialog of another process.
@@ -344,16 +431,9 @@ unsafe fn focus_control(dialog: HWND, control: HWND) {
     }
 }
 
-fn select_all(edit: HWND) {
-    const EM_SETSEL: u32 = 0x00B1;
-    unsafe {
-        let _ = send_message(edit, EM_SETSEL, WPARAM(0), LPARAM(-1));
-    }
-}
-
-fn control_text(hwnd: HWND) -> String {
+fn control_text(hwnd: HWND) -> Result<String> {
     use windows::Win32::UI::WindowsAndMessaging::WM_GETTEXT;
-    let mut buf = [0u16; 512];
+    let mut buf = vec![0u16; 32_768];
     let len = unsafe {
         send_message(
             hwnd,
@@ -361,18 +441,35 @@ fn control_text(hwnd: HWND) -> String {
             WPARAM(buf.len()),
             LPARAM(buf.as_mut_ptr() as isize),
         )
-    };
-    String::from_utf16_lossy(&buf[..(len.0 as usize).min(buf.len())])
+    }?;
+    Ok(String::from_utf16_lossy(
+        &buf[..(len.0.max(0) as usize).min(buf.len())],
+    ))
 }
 
-/// The File name box of a common dialog.
-unsafe fn filename_edit(dialog: HWND) -> Option<HWND> {
-    use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
-    unsafe {
-        let combo = FindWindowExW(Some(dialog), None, w!("ComboBoxEx32"), None).ok()?;
-        let inner = FindWindowExW(Some(combo), None, w!("ComboBox"), None).ok()?;
-        FindWindowExW(Some(inner), None, w!("Edit"), None).ok()
+fn set_control_text(hwnd: HWND, text: &str) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::WM_SETTEXT;
+    let wide: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    let result =
+        unsafe { send_message(hwnd, WM_SETTEXT, WPARAM(0), LPARAM(wide.as_ptr() as isize)) }?;
+    if result.0 == 0 {
+        bail!("the control rejected WM_SETTEXT");
     }
+    Ok(())
+}
+
+fn control_enter(edit: HWND) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP};
+    unsafe {
+        send_message(edit, WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(1))?;
+        send_message(
+            edit,
+            WM_KEYUP,
+            WPARAM(VK_RETURN.0 as usize),
+            LPARAM(0xC000_0001),
+        )?;
+    }
+    Ok(())
 }
 
 fn wait_modifiers_released() {
@@ -388,56 +485,6 @@ fn wait_modifiers_released() {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-}
-
-/// Type `text` as Unicode key events, so the target control sees normal input
-/// and updates its own state (a plain WM_SETTEXT does not).
-fn type_text(text: &str) -> bool {
-    let mut inputs = Vec::with_capacity(text.len() * 2);
-    for unit in text.encode_utf16() {
-        inputs.push(unicode_key(unit, false));
-        inputs.push(unicode_key(unit, true));
-    }
-    send(&inputs)
-}
-
-fn unicode_key(unit: u16, up: bool) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(0),
-                wScan: unit,
-                dwFlags: if up {
-                    KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
-                } else {
-                    KEYEVENTF_UNICODE
-                },
-                ..Default::default()
-            },
-        },
-    }
-}
-
-fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
-    INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up {
-                    KEYEVENTF_KEYUP
-                } else {
-                    KEYBD_EVENT_FLAGS(0)
-                },
-                ..Default::default()
-            },
-        },
-    }
-}
-
-fn send(inputs: &[INPUT]) -> bool {
-    unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) as usize == inputs.len() }
 }
 
 #[cfg(test)]
@@ -458,6 +505,63 @@ mod tests {
             let _ = EnumWindows(Some(collect), LPARAM(&mut out as *mut _ as isize));
         }
         out
+    }
+
+    fn captured(hwnd: isize, parent: isize, class: &str) -> CapturedControl {
+        CapturedControl {
+            hwnd,
+            parent,
+            class: class.to_owned(),
+        }
+    }
+
+    #[test]
+    fn legacy_combo_chain_selects_file_name_instead_of_address_bar() {
+        let controls = vec![
+            captured(2, 1, "ReBarWindow32"),
+            captured(3, 2, "ComboBoxEx32"),
+            captured(4, 3, "ComboBox"),
+            captured(5, 4, "Edit"), // Address bar: AHK Edit1 in this capture.
+            captured(6, 1, "ComboBoxEx32"),
+            captured(7, 6, "ComboBox"),
+            captured(8, 7, "Edit"), // Existing file name chain.
+            captured(9, 1, "ToolbarWindow32"),
+            captured(10, 1, "DirectUIHWND"),
+        ];
+        let dialog = classify_dialog_controls(1, &controls);
+        assert_eq!(dialog.edit1, Some(5));
+        assert_eq!(dialog.filename_edit, Some(8));
+        assert!(dialog.is_file_dialog()); // Legacy markers need no Button1.
+    }
+
+    #[test]
+    fn ahk_edit1_and_button1_use_per_class_occurrences() {
+        let controls = vec![
+            captured(2, 1, "Static"),
+            captured(3, 1, "Edit"),
+            captured(4, 1, "Button"),
+            captured(5, 1, "Edit"),
+            captured(6, 1, "Button"),
+        ];
+        let dialog = classify_dialog_controls(1, &controls);
+        assert_eq!(dialog.edit1, Some(3));
+        assert_eq!(dialog.button1, Some(4));
+        assert_eq!(dialog.filename_edit, Some(3));
+        assert!(dialog.is_file_dialog()); // AHK path needs no shell markers.
+    }
+
+    #[test]
+    fn address_bar_edit1_is_never_a_file_name_fallback() {
+        let controls = vec![
+            captured(2, 1, "ReBarWindow32"),
+            captured(3, 2, "ComboBoxEx32"),
+            captured(4, 3, "ComboBox"),
+            captured(5, 4, "Edit"),
+            captured(6, 1, "Button"),
+        ];
+        let dialog = classify_dialog_controls(1, &controls);
+        assert_eq!(dialog.edit1, Some(5));
+        assert_eq!(dialog.filename_edit, None);
     }
 
     #[test]
