@@ -90,6 +90,41 @@ impl FromStr for Mods {
     }
 }
 
+/// Desktop ownership at the moment a new application window appears.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopTarget {
+    Current,
+    Number(u8),
+}
+
+impl FromStr for DesktopTarget {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        if s.eq_ignore_ascii_case("current") {
+            return Ok(Self::Current);
+        }
+        let n = s
+            .parse::<u8>()
+            .context("desktop must be `current` or 1..=9")?;
+        anyhow::ensure!((1..=9).contains(&n), "desktop must be `current` or 1..=9");
+        Ok(Self::Number(n))
+    }
+}
+
+impl DesktopTarget {
+    pub fn from_config(value: &toml::Value) -> Result<Self> {
+        if let Some(n) = value.as_integer() {
+            anyhow::ensure!((1..=9).contains(&n), "desktop must be `current` or 1..=9");
+            return Ok(Self::Number(n as u8));
+        }
+        value
+            .as_str()
+            .context("desktop must be `current` or an integer 1..=9")?
+            .parse()
+    }
+}
+
 /// Narrow foreground/target queries shared by window feature state machines.
 pub trait WindowQuery {
     fn foreground(&self) -> Option<WinId>;
@@ -201,7 +236,8 @@ pub trait WindowHistory {
 
 /// Rectangle/vdesk target selection; switcher intentionally has its own fallback.
 pub fn target<Q: WindowQuery + ?Sized>(q: &Q, forced: Option<WinId>) -> Result<WinId> {
-    if let Some(w) = forced.filter(|&w| q.is_zonable(w)) {
+    if let Some(w) = forced {
+        anyhow::ensure!(q.is_zonable(w), "explicit target window is not zonable");
         return Ok(w);
     }
     if let Some(w) = q.foreground().filter(|&w| q.is_zonable(w)) {
@@ -228,5 +264,32 @@ mod modifier_tests {
         for legacy in ["#", "!", "^", "#+!"] {
             assert!(legacy.parse::<super::Mods>().is_err(), "accepted {legacy}");
         }
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    struct Query;
+
+    impl super::WindowQuery for Query {
+        fn foreground(&self) -> Option<super::WinId> {
+            Some(20)
+        }
+
+        fn last_active(&self) -> Option<super::WinId> {
+            Some(30)
+        }
+
+        fn is_zonable(&self, id: super::WinId) -> bool {
+            id != 10
+        }
+    }
+
+    #[test]
+    fn invalid_explicit_target_never_falls_back() {
+        let error = super::target(&Query, Some(10)).unwrap_err();
+        assert!(error.to_string().contains("explicit target"));
+        assert_eq!(super::target(&Query, Some(30)).unwrap(), 30);
+        assert_eq!(super::target(&Query, None).unwrap(), 20);
     }
 }

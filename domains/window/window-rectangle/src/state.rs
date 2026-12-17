@@ -47,8 +47,30 @@ pub struct Rectangle {
 }
 
 impl Rectangle {
+    /// Apply one deterministic preset without touching interactive cycle/swap
+    /// state or the user's undo history.
+    pub fn place<P: WindowOps>(p: &P, gap: i32, id: WinId, action: RectangleAction) -> Result<()> {
+        anyhow::ensure!(
+            action != RectangleAction::SwapWindows,
+            "swapWindows is not a placement preset"
+        );
+        struct NoHistory;
+        impl WindowHistory for NoHistory {
+            fn record(&mut self, _entry: UndoEntry) {}
+            fn record_pair(&mut self, _a: UndoEntry, _b: UndoEntry) {}
+        }
+
+        let mut placement = Self::default();
+        placement.set_gap(gap);
+        placement.apply(p, &mut NoHistory, action, Some(id))
+    }
+
     pub fn set_gap(&mut self, gap: i32) {
         self.gap = gap.max(0);
+    }
+
+    pub fn gap(&self) -> i32 {
+        self.gap
     }
 
     pub fn reset_cycle(&mut self) {
@@ -597,5 +619,31 @@ mod tests {
         assert_eq!(p.outer(1), r);
         assert_eq!(p.outer(2), other);
         assert!(history.0.is_empty());
+    }
+
+    #[test]
+    fn automatic_placement_is_deterministic_and_separate_from_cycles() {
+        let original = Rect {
+            l: 100,
+            t: 100,
+            r: 900,
+            b: 700,
+        };
+        let p = Mock::new([
+            (1, window(original, original)),
+            (2, window(original, original)),
+        ]);
+        Rectangle::place(&p, 0, 1, RectangleAction::MoveToLeft).unwrap();
+        let placed = p.outer(1);
+        Rectangle::place(&p, 0, 1, RectangleAction::MoveToLeft).unwrap();
+        assert_eq!(p.outer(1), placed);
+
+        let mut interactive = Rectangle::default();
+        let mut history = TestHistory::default();
+        interactive
+            .apply(&p, &mut history, RectangleAction::MoveToLeft, Some(2))
+            .unwrap();
+        assert_eq!(p.outer(2), placed);
+        assert_eq!(history.0.len(), 1);
     }
 }

@@ -19,7 +19,6 @@ mod platform;
 mod history;
 mod kbdhook;
 #[cfg(windows)]
-#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod win32;
@@ -28,13 +27,14 @@ mod x11;
 
 use anyhow::{Context, Result};
 use config::Action;
-use platform::Platform;
+use platform::{Platform, WinId};
 use std::path::PathBuf;
 use std::str::FromStr;
 
 struct Args {
     action: Option<String>,
     pid: Option<u32>,
+    wait_ms: Option<u64>,
     config: Option<PathBuf>,
     version: bool,
     plugin: bool,
@@ -42,15 +42,19 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args> {
+    parse_args_from(std::env::args().skip(1))
+}
+
+fn parse_args_from(mut it: impl Iterator<Item = String>) -> Result<Args> {
     let mut args = Args {
         action: None,
         pid: None,
+        wait_ms: None,
         config: None,
         version: false,
         plugin: false,
         _no_tray: false,
     };
-    let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut split = a.splitn(2, '=');
         let (flag, inline_val) = (split.next().unwrap_or(""), split.next());
@@ -65,6 +69,13 @@ fn parse_args() -> Result<Args> {
             "--pid" | "-p" => {
                 args.pid = Some(value(&mut it)?.parse().context("--pid needs a number")?)
             }
+            "--wait-ms" => {
+                let ms = value(&mut it)?
+                    .parse::<u64>()
+                    .context("--wait-ms needs a number")?;
+                anyhow::ensure!(ms <= 60_000, "--wait-ms must be 0..=60000");
+                args.wait_ms = Some(ms);
+            }
             "--config" | "-c" => args.config = Some(PathBuf::from(value(&mut it)?)),
             "--profile" => {
                 let _ = value(&mut it)?;
@@ -73,13 +84,70 @@ fn parse_args() -> Result<Args> {
             "--no-tray" => args._no_tray = true,
             "--version" | "-V" => args.version = true,
             "--help" | "-h" => {
-                println!("window-tools [--action NAME [--pid PID]] [--config PATH] [--profile DIR] [--plugin --no-tray]");
+                println!("window-tools [--action NAME [--pid PID] [--wait-ms N]] [--config PATH] [--profile DIR] [--plugin --no-tray]");
                 std::process::exit(0);
             }
             other => anyhow::bail!("unknown flag `{other}` (try --help)"),
         }
     }
+    if args.action.is_none() {
+        anyhow::ensure!(
+            args.pid.is_none() && args.wait_ms.is_none(),
+            "--pid and --wait-ms require --action"
+        );
+    }
+    if args.action.is_some() {
+        anyhow::ensure!(
+            args.wait_ms.is_none() || args.pid.is_some(),
+            "--wait-ms requires --pid"
+        );
+    }
     Ok(args)
+}
+
+fn ensure_one_shot(action: Action) -> Result<()> {
+    if matches!(
+        action,
+        Action::MoveToLeft
+            | Action::MoveToRight
+            | Action::MoveToTop
+            | Action::MoveToBottom
+            | Action::MoveToTopLeft
+            | Action::MoveToTopRight
+            | Action::MoveToBottomLeft
+            | Action::MoveToBottomRight
+            | Action::MoveToCenter
+            | Action::Maximize
+            | Action::Minimize
+            | Action::NextDisplay
+            | Action::PrevDisplay
+            | Action::ToggleAlwaysOnTop
+            | Action::UnpinAll
+            | Action::Scale
+            | Action::SizerMenu
+            | Action::SwitchToDesktop(_)
+            | Action::MoveToDesktop(_)
+            | Action::NextDesktop
+            | Action::PrevDesktop
+    ) {
+        return Ok(());
+    }
+    anyhow::bail!("{action:?} requires the running daemon's persistent state")
+}
+
+fn target_for_pid<P: Platform>(p: &P, pid: u32, wait_ms: u64) -> Result<WinId> {
+    let started = std::time::Instant::now();
+    let wait = std::time::Duration::from_millis(wait_ms);
+    loop {
+        if let Some(id) = p.find_by_pid(pid) {
+            return Ok(id);
+        }
+        anyhow::ensure!(
+            started.elapsed() < wait,
+            "no zonable window for PID {pid} within {wait_ms} ms"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50).min(wait));
+    }
 }
 
 fn main() -> std::process::ExitCode {
@@ -106,31 +174,6 @@ fn run() -> Result<()> {
         return Ok(());
     }
 
-    // One-shot mode: `--action moveToLeft [--pid 1234]` then exit.
-    if let Some(name) = args.action {
-        let action = Action::from_str(&name)?;
-        if matches!(action, Action::Undo | Action::SwapWindows) {
-            anyhow::bail!("`{name}` only works in daemon mode (it needs persistent state)");
-        }
-        let presets = if action == Action::SizerMenu {
-            let cfg_path = match &args.config {
-                Some(p) => p.clone(),
-                None => config::default_config_path()?,
-            };
-            let path = cfg_path.with_file_name("resize.toml");
-            config::load_or_create_presets(&path, include_str!("../resize.toml")).unwrap_or_else(
-                |e| {
-                    eprintln!("warn: {e:#}");
-                    Vec::new()
-                },
-            )
-        } else {
-            Vec::new()
-        };
-        run_one_shot(action, args.pid, presets)?;
-        return Ok(());
-    }
-
     let cfg_path = match args.config {
         Some(p) => p,
         None => config::default_config_path()?,
@@ -147,6 +190,27 @@ fn run() -> Result<()> {
             return Err(e);
         }
     };
+
+    // One-shot mode: `--action moveToLeft --pid 1234 --wait-ms 5000` then exit.
+    if let Some(name) = args.action {
+        let action = Action::from_str(&name)?;
+        ensure_one_shot(action)?;
+        let presets = if action == Action::SizerMenu {
+            config::load_or_create_presets(
+                &cfg_path.with_file_name("resize.toml"),
+                include_str!("../resize.toml"),
+            )
+            .unwrap_or_else(|e| {
+                eprintln!("warn: {e:#}");
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
+        run_one_shot(action, args.pid, args.wait_ms.unwrap_or(0), presets, &cfg)?;
+        return Ok(());
+    }
+
     if cfg.bindings.is_empty() {
         anyhow::bail!("no usable bindings in {}", cfg_path.display());
     }
@@ -164,12 +228,18 @@ fn run() -> Result<()> {
 fn run_one_shot(
     action: Action,
     pid: Option<u32>,
+    wait_ms: u64,
     presets: Vec<crate::layout::SizeSpec>,
+    cfg: &config::Config,
 ) -> Result<()> {
     let p = win32::init();
+    let forced = pid
+        .map(|pid| target_for_pid(&p, pid, wait_ms))
+        .transpose()?;
     let mut app = platform::App::new(p);
+    app.set_gap(cfg.settings.gap);
+    app.set_app_toggle(cfg.modules.app_toggle.clone());
     app.set_sizer(presets);
-    let forced = pid.and_then(|pid| app.p.find_by_pid(pid));
     app.apply_to(action, forced)
 }
 
@@ -177,12 +247,18 @@ fn run_one_shot(
 fn run_one_shot(
     action: Action,
     pid: Option<u32>,
+    wait_ms: u64,
     presets: Vec<crate::layout::SizeSpec>,
+    cfg: &config::Config,
 ) -> Result<()> {
     let p = x11::connect()?;
+    let forced = pid
+        .map(|pid| target_for_pid(&p, pid, wait_ms))
+        .transpose()?;
     let mut app = platform::App::new(p);
+    app.set_gap(cfg.settings.gap);
+    app.set_app_toggle(cfg.modules.app_toggle.clone());
     app.set_sizer(presets);
-    let forced = pid.and_then(|pid| app.p.find_by_pid(pid));
     app.apply_to(action, forced)
 }
 
@@ -200,6 +276,8 @@ fn run_daemon_linux(cfg_path: std::path::PathBuf, mut cfg: config::Config) -> Re
     }
     let mut app = platform::App::new(x);
     app.set_gap(cfg.settings.gap);
+    app.set_app_toggle(cfg.modules.app_toggle.clone());
+    app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
     let presets_path = cfg_path.with_file_name("resize.toml");
     let presets = config::load_or_create_presets(&presets_path, include_str!("../resize.toml"))
         .unwrap_or_else(|e| {
@@ -266,8 +344,47 @@ fn run_daemon_linux(cfg_path: std::path::PathBuf, mut cfg: config::Config) -> Re
             continue;
         }
         app.set_gap(cfg.settings.gap);
+        app.set_app_toggle(cfg.modules.app_toggle.clone());
+        app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
         if let Some(msg) = config::conflict_message(&failed) {
             eprintln!("warn: {msg}");
         }
+    }
+}
+
+#[cfg(test)]
+mod args_tests {
+    use super::*;
+
+    fn parse(values: &[&str]) -> Result<Args> {
+        parse_args_from(values.iter().map(|value| value.to_string()))
+    }
+
+    #[test]
+    fn pid_wait_is_bounded_and_requires_an_explicit_target() {
+        assert!(parse(&["--pid", "12"]).is_err());
+        assert!(parse(&["--action", "moveToCenter", "--wait-ms", "10"]).is_err());
+        assert!(parse(&[
+            "--action",
+            "moveToCenter",
+            "--pid",
+            "12",
+            "--wait-ms",
+            "60001"
+        ])
+        .is_err());
+
+        let args = parse(&[
+            "--action",
+            "moveToCenter",
+            "--pid",
+            "12",
+            "--wait-ms",
+            "60000",
+        ])
+        .unwrap();
+        assert_eq!(args.action.as_deref(), Some("moveToCenter"));
+        assert_eq!(args.pid, Some(12));
+        assert_eq!(args.wait_ms, Some(60_000));
     }
 }

@@ -12,3 +12,12 @@ gap = 0
 "win+alt+k" = "moveToTop"
 "win+alt+l" = "moveToRight"
 "ctrl+win+alt+x" = "swapWindows"
+
+# New main windows only; existing windows and new tabs are not rearranged.
+# `desktop = "current"` applies once when the window appears.
+[apps.sublime]
+exe = '${env:SCOOP}\apps\sublime-text\current\sublime_text.exe'
+desktop = "current"
+
+# Add `place = "moveToCenter"` (or another preset above) to position new windows.
+# Set `apps.sublime = false` in the user file to disable this default rule.

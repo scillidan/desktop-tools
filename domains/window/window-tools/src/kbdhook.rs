@@ -9,7 +9,10 @@ pub const WM_KBDHOOK: u32 = kit::lowkey::WM_KBDHOOK;
 fn allow_repeat(action: Action) -> bool {
     !matches!(
         action,
-        Action::ToggleWezTerm | Action::ToggleDoubleCommander | Action::SwapWindows
+        Action::ToggleWezTerm
+            | Action::ToggleDoubleCommander
+            | Action::StartUp
+            | Action::SwapWindows
     )
 }
 
@@ -48,6 +51,7 @@ mod tests {
     #[test]
     fn swap_does_not_auto_repeat_but_rectangle_still_does() {
         assert!(!allow_repeat(Action::SwapWindows));
+        assert!(!allow_repeat(Action::StartUp));
         assert!(allow_repeat(Action::MoveToLeft));
     }
 }

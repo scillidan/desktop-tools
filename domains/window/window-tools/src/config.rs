@@ -16,6 +16,7 @@ use window_on_top_bottom::config::OnTopBottomConfig;
 use window_quick_switch::config::{QuickSwitchAction, QuickSwitchConfig};
 use window_rectangle::config::RectangleConfig;
 use window_resize::config::ResizeConfig;
+use window_start_up::StartUpConfig;
 use window_virtual_desktops::config::{VirtualDesktopAction, VirtualDesktopConfig};
 
 /// Everything a hotkey can do. Names match RectangleWin(Plus) actions.
@@ -41,6 +42,7 @@ pub enum Action {
     Scale,
     ToggleWezTerm,
     ToggleDoubleCommander,
+    StartUp,
     NextWindow,
     PrevWindow,
     SizerMenu,
@@ -83,6 +85,7 @@ impl FromStr for Action {
             "scale" => Action::Scale,
             "toggleWezTerm" => Action::ToggleWezTerm,
             "toggleDoubleCommander" => Action::ToggleDoubleCommander,
+            "startUp" => Action::StartUp,
             "nextWindow" => Action::NextWindow,
             "prevWindow" => Action::PrevWindow,
             "sizerMenu" => Action::SizerMenu,
@@ -137,6 +140,7 @@ impl Action {
             "scale",
             "toggleWezTerm",
             "toggleDoubleCommander",
+            "startUp",
             "nextWindow",
             "prevWindow",
             "sizerMenu",
@@ -200,6 +204,7 @@ pub struct Modules {
     pub maximize_minimize: MaximizeMinimizeConfig,
     pub app_switch: AppSwitchConfig,
     pub app_toggle: AppToggleConfig,
+    pub start_up: StartUpConfig,
     pub quick_switch: QuickSwitchConfig,
     pub virtual_desktops: VirtualDesktopConfig,
 }
@@ -255,6 +260,7 @@ fn legacy_modules(bindings: &[Binding], settings: Settings) -> Modules {
                 })
                 .collect(),
             settings: window_rectangle::config::RectangleSettings { gap: settings.gap },
+            apps: Default::default(),
         },
         resize: ResizeConfig {
             bindings: bindings
@@ -336,6 +342,17 @@ fn legacy_modules(bindings: &[Binding], settings: Settings) -> Modules {
                 .collect(),
         },
         app_toggle: legacy_app_toggle(bindings),
+        start_up: StartUpConfig {
+            bindings: bindings
+                .iter()
+                .filter(|b| b.action == Action::StartUp)
+                .map(|b| window_core::Binding {
+                    combo: b.combo,
+                    action: window_start_up::StartUpAction::StartUp,
+                })
+                .collect(),
+            apps: Default::default(),
+        },
         quick_switch: QuickSwitchConfig {
             bindings: bindings
                 .iter()
@@ -433,6 +450,10 @@ fn assemble(modules: Modules, global: Vec<Binding>) -> Result<Config> {
             window_app_toggle::AppKind::WezTerm => Action::ToggleWezTerm,
             window_app_toggle::AppKind::DoubleCommander => Action::ToggleDoubleCommander,
         },
+    }));
+    bindings.extend(modules.start_up.bindings.iter().map(|b| Binding {
+        combo: b.combo,
+        action: Action::StartUp,
     }));
     bindings.extend(modules.quick_switch.bindings.iter().map(|b| Binding {
         combo: b.combo,
@@ -541,11 +562,12 @@ pub enum ConfigModule {
     MaximizeMinimize,
     AppSwitch,
     AppToggle,
+    StartUp,
     QuickSwitch,
     VirtualDesktops,
 }
 
-pub const MODULES: [ConfigModule; 10] = [
+pub const MODULES: [ConfigModule; 11] = [
     ConfigModule::Rectangle,
     ConfigModule::Resize,
     ConfigModule::Scale,
@@ -554,6 +576,7 @@ pub const MODULES: [ConfigModule; 10] = [
     ConfigModule::MaximizeMinimize,
     ConfigModule::AppSwitch,
     ConfigModule::AppToggle,
+    ConfigModule::StartUp,
     ConfigModule::QuickSwitch,
     ConfigModule::VirtualDesktops,
 ];
@@ -569,6 +592,7 @@ impl ConfigModule {
             Self::MaximizeMinimize => "window-maximize-minimize.toml",
             Self::AppSwitch => "window-app-switch.toml",
             Self::AppToggle => "window-app-toggle.toml",
+            Self::StartUp => "window-start-up.toml",
             Self::QuickSwitch => "window-quick-switch.toml",
             Self::VirtualDesktops => "window-virtual-desktops.toml",
         }
@@ -643,6 +667,7 @@ fn load_modules(path: &Path, global: Vec<Binding>) -> Result<Config> {
             ConfigModule::AppToggle,
             window_app_toggle::config::parse,
         )?,
+        start_up: module_file(path, ConfigModule::StartUp, window_start_up::config::parse)?,
         quick_switch: module_file(
             path,
             ConfigModule::QuickSwitch,
@@ -763,6 +788,9 @@ pub fn ensure_module_config(
         ConfigModule::AppToggle => {
             text = window_app_toggle::config::render(&cfg.modules.app_toggle);
         }
+        ConfigModule::StartUp => {
+            text = window_start_up::config::render(&cfg.modules.start_up);
+        }
         ConfigModule::QuickSwitch => {
             bindings!(&cfg.modules.quick_switch.bindings);
             text.push_str(&format!(
@@ -801,6 +829,7 @@ fn default_module(module: ConfigModule) -> &'static str {
         ConfigModule::MaximizeMinimize => window_maximize_minimize::config::DEFAULT_CONFIG,
         ConfigModule::AppSwitch => window_app_switch::config::DEFAULT_CONFIG,
         ConfigModule::AppToggle => window_app_toggle::config::DEFAULT_CONFIG,
+        ConfigModule::StartUp => window_start_up::config::DEFAULT_CONFIG,
         ConfigModule::QuickSwitch => window_quick_switch::config::DEFAULT_CONFIG,
         ConfigModule::VirtualDesktops => window_virtual_desktops::config::DEFAULT_CONFIG,
     }
@@ -1181,6 +1210,7 @@ mod tests {
             ConfigModule::MaximizeMinimize => window_maximize_minimize::config::DEFAULT_CONFIG,
             ConfigModule::AppSwitch => window_app_switch::config::DEFAULT_CONFIG,
             ConfigModule::AppToggle => window_app_toggle::config::DEFAULT_CONFIG,
+            ConfigModule::StartUp => window_start_up::config::DEFAULT_CONFIG,
             ConfigModule::QuickSwitch => window_quick_switch::config::DEFAULT_CONFIG,
             ConfigModule::VirtualDesktops => window_virtual_desktops::config::DEFAULT_CONFIG,
         }
@@ -1200,7 +1230,7 @@ mod tests {
             b.action != Action::Scale
                 && !matches!(
                     b.action,
-                    Action::ToggleWezTerm | Action::ToggleDoubleCommander
+                    Action::ToggleWezTerm | Action::ToggleDoubleCommander | Action::StartUp
                 )
         });
         let legacy = parse(LEGACY_DEFAULT_CONFIG).unwrap();
@@ -1254,7 +1284,7 @@ mod tests {
         let dir = test_dir("fresh-split");
         let global = dir.join(CONFIG_NAME);
         let cfg = load(&global).unwrap();
-        assert_eq!(cfg.bindings.len(), 44);
+        assert_eq!(cfg.bindings.len(), 45);
         assert!(!std::fs::read_to_string(&global)
             .unwrap()
             .contains("swapWindows"));

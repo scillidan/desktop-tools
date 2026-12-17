@@ -121,6 +121,12 @@ pub fn model(suspended: bool, autostart: bool, standalone: bool) -> MenuModel {
             "edit-app-toggle",
             "Edit App Toggle config",
         ),
+        module(
+            "Start Up",
+            "Start or safely restart a configured application set",
+            "edit-start-up",
+            "Edit Start Up config",
+        ),
         MenuItem::Separator,
         MenuItem::Item {
             id: "undo".into(),
@@ -134,12 +140,12 @@ pub fn model(suspended: bool, autostart: bool, standalone: bool) -> MenuModel {
             enabled: true,
         },
     ];
-    let feature_end = items
+    let native_end = items
         .iter()
-        .position(|item| matches!(item, MenuItem::Separator))
+        .position(|item| matches!(item, MenuItem::Submenu { label, .. } if label == "App Toggle"))
         .unwrap_or(items.len());
-    // App Toggle is the final external entry; only native modules sort together.
-    items[..feature_end - 1].sort_by_key(|item| match item {
+    // External integrations stay last; only native modules sort together.
+    items[..native_end].sort_by_key(|item| match item {
         MenuItem::Submenu { label, .. } => label.to_lowercase(),
         _ => String::new(),
     });
@@ -178,6 +184,7 @@ pub fn command(id: &str) -> Option<Cmd> {
         "edit-maximize-minimize" => Cmd::EditModule(ConfigModule::MaximizeMinimize),
         "edit-app-switch" => Cmd::EditModule(ConfigModule::AppSwitch),
         "edit-app-toggle" => Cmd::EditModule(ConfigModule::AppToggle),
+        "edit-start-up" => Cmd::EditModule(ConfigModule::StartUp),
         "edit-quick-switch" => Cmd::EditModule(ConfigModule::QuickSwitch),
         "edit-virtual-desktops" => Cmd::EditModule(ConfigModule::VirtualDesktops),
         "clear-pins" => Cmd::ClearAllPins,

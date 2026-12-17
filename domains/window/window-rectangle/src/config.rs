@@ -1,6 +1,8 @@
 use crate::RectangleAction;
 use anyhow::{Context, Result};
-use window_core::{Binding, ConfigPart};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use window_core::{Binding, ConfigPart, DesktopTarget};
 
 pub const DEFAULT_CONFIG: &str = include_str!("../window-rectangle.toml");
 
@@ -9,9 +11,18 @@ pub struct RectangleSettings {
     pub gap: i32,
 }
 
+#[derive(Clone, Debug)]
+pub struct AppRule {
+    pub exe: PathBuf,
+    pub place: Option<RectangleAction>,
+    pub desktop: Option<DesktopTarget>,
+}
+
+#[derive(Clone)]
 pub struct RectangleConfig {
     pub bindings: Vec<Binding<RectangleAction>>,
     pub settings: RectangleSettings,
+    pub apps: BTreeMap<String, AppRule>,
 }
 
 impl RectangleAction {
@@ -32,7 +43,7 @@ impl RectangleAction {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "moveToLeft" => Self::MoveToLeft,
             "moveToRight" => Self::MoveToRight,
@@ -51,9 +62,76 @@ impl RectangleAction {
     }
 }
 
+fn parse_apps(value: Option<toml::Value>) -> Result<BTreeMap<String, AppRule>> {
+    let Some(value) = value else {
+        return Ok(BTreeMap::new());
+    };
+    let table = value
+        .as_table()
+        .context("[apps] must contain named application tables")?;
+    let mut apps = BTreeMap::new();
+    for (name, value) in table {
+        if value.as_bool() == Some(false) {
+            continue;
+        }
+        let rule = value
+            .as_table()
+            .with_context(|| format!("[apps.{name}] must be a table"))?;
+        for key in rule.keys() {
+            if !matches!(key.as_str(), "exe" | "place" | "desktop") {
+                anyhow::bail!("unknown key `{key}` in [apps.{name}]");
+            }
+        }
+        let exe = rule
+            .get("exe")
+            .and_then(toml::Value::as_str)
+            .with_context(|| format!("[apps.{name}].exe must be a path string"))?;
+        let exe = kit::config::expand_app_path(std::path::Path::new(exe));
+        anyhow::ensure!(exe.is_absolute(), "[apps.{name}].exe must be absolute");
+        let place = rule
+            .get("place")
+            .map(|value| {
+                let name = value
+                    .as_str()
+                    .context("place must be a Rectangle preset name")?;
+                let action = RectangleAction::parse(name)
+                    .with_context(|| format!("unknown Rectangle preset `{name}`"))?;
+                anyhow::ensure!(
+                    action != RectangleAction::SwapWindows,
+                    "swapWindows is not a preset"
+                );
+                Ok(action)
+            })
+            .transpose()?;
+        let desktop = rule
+            .get("desktop")
+            .map(DesktopTarget::from_config)
+            .transpose()
+            .with_context(|| format!("invalid [apps.{name}].desktop"))?;
+        anyhow::ensure!(
+            place.is_some() || desktop.is_some(),
+            "[apps.{name}] needs place and/or desktop"
+        );
+        apps.insert(
+            name.clone(),
+            AppRule {
+                exe,
+                place,
+                desktop,
+            },
+        );
+    }
+    Ok(apps)
+}
+
 pub fn parse(text: &str) -> Result<RectangleConfig> {
+    let mut value: toml::Value = text.parse().context("module config is not valid TOML")?;
+    let apps = value
+        .as_table_mut()
+        .context("module config root must be a TOML table")?
+        .remove("apps");
     let ConfigPart { bindings, settings } = window_core::config::parse(
-        text,
+        &toml::to_string(&value)?,
         RectangleSettings::default(),
         RectangleAction::parse,
         |settings, key, value| {
@@ -67,7 +145,11 @@ pub fn parse(text: &str) -> Result<RectangleConfig> {
             Ok(true)
         },
     )?;
-    Ok(RectangleConfig { bindings, settings })
+    Ok(RectangleConfig {
+        bindings,
+        settings,
+        apps: parse_apps(apps)?,
+    })
 }
 
 #[cfg(test)]
@@ -86,5 +168,45 @@ mod tests {
         let custom = parse("\"ctrl+win+alt+x\" = \"swapWindows\"").unwrap();
         assert_eq!(custom.bindings.len(), 1);
         assert_eq!(custom.bindings[0].action, RectangleAction::SwapWindows);
+        assert_eq!(
+            defaults.apps["sublime"].desktop,
+            Some(DesktopTarget::Current)
+        );
+        assert_eq!(defaults.apps["sublime"].place, None);
+        let disabled =
+            kit::config::merge_hotkey_toml(DEFAULT_CONFIG, "apps.sublime = false").unwrap();
+        assert!(parse(&disabled).unwrap().apps.is_empty());
+    }
+
+    #[test]
+    fn parses_new_window_rules_without_changing_bindings() {
+        let cfg = parse(
+            r#"
+gap = 7
+"win+alt+h" = "moveToLeft"
+[apps.editor]
+exe = 'C:\Tools\editor.exe'
+place = "moveToCenter"
+desktop = "current"
+[apps.other]
+exe = 'C:\Tools\other.exe'
+desktop = 2
+"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.bindings.len(), 1);
+        assert_eq!(cfg.settings.gap, 7);
+        assert_eq!(cfg.apps.len(), 2);
+        let editor = &cfg.apps["editor"];
+        assert_eq!(editor.place, Some(RectangleAction::MoveToCenter));
+        assert_eq!(editor.desktop, Some(DesktopTarget::Current));
+        assert_eq!(cfg.apps["other"].desktop, Some(DesktopTarget::Number(2)));
+    }
+
+    #[test]
+    fn rejects_empty_or_stateful_window_rules() {
+        assert!(parse("[apps.empty]\nexe = 'C:\\empty.exe'").is_err());
+        assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\nplace = 'swapWindows'").is_err());
+        assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\ndesktop = 10").is_err());
     }
 }

@@ -56,7 +56,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MB_ICONWARNING, MB_OK,
     MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE,
     SW_NORMAL, SW_RESTORE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN,
-    WINDOW_EX_STYLE, WM_APP, WM_HOTKEY, WM_NULL, WM_TIMER, WS_EX_TOPMOST, WS_POPUP,
+    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_HOTKEY, WM_NULL, WM_TIMER, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Per-monitor V2 first, then per-monitor, then the legacy system-DPI call.
@@ -160,6 +160,92 @@ fn normalized_exe_path(path: &Path) -> String {
         .to_lowercase()
 }
 
+/// All matching instances, with access failures surfaced rather than mistaken
+/// for "not running" (which could otherwise launch a duplicate).
+fn matching_processes(exe: &Path) -> Result<Vec<u32>> {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_NO_MORE_FILES};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let expected_name = exe
+        .file_name()
+        .context("application executable needs a file name")?
+        .to_string_lossy();
+    let expected_path = normalized_exe_path(exe);
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? };
+    let result = (|| {
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        unsafe { Process32FirstW(snapshot, &mut entry)? };
+        let mut pids = Vec::new();
+        loop {
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+            if name.eq_ignore_ascii_case(&expected_name) {
+                let pid = entry.th32ProcessID;
+                let path = process_image_path(pid)
+                    .with_context(|| format!("cannot inspect executable path for process {pid}"))?;
+                if normalized_exe_path(&path) == expected_path {
+                    pids.push(pid);
+                }
+            }
+            match unsafe { Process32NextW(snapshot, &mut entry) } {
+                Ok(()) => {}
+                Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => break,
+                Err(error) => return Err(error).context("cannot finish process enumeration"),
+            }
+        }
+        Ok(pids)
+    })();
+    let close = unsafe { CloseHandle(snapshot) }.context("cannot close process snapshot");
+    let pids = result?;
+    close?;
+    Ok(pids)
+}
+
+fn all_restorable_windows() -> Vec<WinId> {
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
+        let out = unsafe { &mut *(lparam.0 as *mut Vec<WinId>) };
+        if restorable(hwnd) {
+            out.push(id_of(hwnd));
+        }
+        windows::Win32::Foundation::BOOL(1)
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+fn close_matching_processes(exe: &Path, pids: &[u32]) -> Result<()> {
+    let expected: std::collections::HashSet<_> = pids.iter().copied().collect();
+    let mut found = std::collections::HashSet::new();
+    for id in same_executable_windows(exe) {
+        let hwnd = hwnd_of(id);
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if !expected.contains(&pid) {
+            continue;
+        }
+        found.insert(pid);
+        unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+            .with_context(|| format!("cannot request WM_CLOSE for process {pid}"))?;
+    }
+    if let Some(pid) = pids.iter().find(|pid| !found.contains(pid)) {
+        anyhow::bail!("process {pid} has no closable main window");
+    }
+    Ok(())
+}
+
 /// Match the complete executable path, not a basename or a process owned by a
 /// different installation of the same application.
 fn same_executable_windows(exe: &Path) -> Vec<WinId> {
@@ -246,6 +332,13 @@ mod tests {
             )
         }));
         assert_eq!(cfg.bindings.len(), other_count);
+    }
+
+    #[test]
+    fn process_query_matches_the_complete_current_executable_path() {
+        let exe = std::env::current_exe().unwrap();
+        let pids = matching_processes(&exe).unwrap();
+        assert!(pids.contains(&std::process::id()));
     }
 
     #[test]
@@ -677,6 +770,10 @@ impl Platform for Win32 {
         zonable(hwnd_of(id))
     }
 
+    fn window_exists(&self, id: WinId) -> bool {
+        unsafe { IsWindow(Some(hwnd_of(id))) }.as_bool()
+    }
+
     fn window_rect(&self, id: WinId) -> Option<Rect> {
         let mut rc = RECT::default();
         unsafe { GetWindowRect(hwnd_of(id), &mut rc) }.ok()?;
@@ -862,6 +959,25 @@ impl Platform for Win32 {
         same_executable_windows(exe)
     }
 
+    fn all_windows(&self) -> Vec<WinId> {
+        all_restorable_windows()
+    }
+
+    fn same_executable(&self, id: WinId, exe: &Path) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd_of(id), Some(&mut pid)) };
+        process_image_path(pid)
+            .is_some_and(|path| normalized_exe_path(&path) == normalized_exe_path(exe))
+    }
+
+    fn processes(&self, exe: &Path) -> Result<Vec<u32>> {
+        matching_processes(exe)
+    }
+
+    fn close_processes(&self, exe: &Path, pids: &[u32]) -> Result<()> {
+        close_matching_processes(exe, pids)
+    }
+
     fn focus(&self, id: WinId) -> Result<()> {
         let hwnd = hwnd_of(id);
         unsafe {
@@ -878,6 +994,10 @@ impl Platform for Win32 {
 
     fn move_to_desktop(&self, id: WinId, n: u8) -> Result<()> {
         vdesk::move_window_to(hwnd_of(id), n)
+    }
+
+    fn move_to_current_desktop(&self, id: WinId) -> Result<()> {
+        vdesk::move_window_to_current(hwnd_of(id))
     }
 
     fn next_desktop(&self) -> Result<()> {
@@ -1281,6 +1401,8 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
     let mut app = App::new(init());
     app.set_gap(cfg.settings.gap);
     app.set_app_toggle(cfg.modules.app_toggle.clone());
+    app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
+    app.tick_window_rules(false);
     let presets_path = cfg_path.with_file_name("resize.toml");
     let presets = config::load_or_create_presets(&presets_path, include_str!("../resize.toml"))
         .unwrap_or_else(|e| {
@@ -1416,8 +1538,14 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
                 // the timer's period is the `bottomReassertMs` setting.
                 tick_always_on_bottom();
             }
-            WM_TIMER if msg.wParam.0 == dialog_timer && !suspended => {
-                dialogs::tick(cfg.settings.quick_switch);
+            WM_TIMER if msg.wParam.0 == dialog_timer => {
+                for error in app.tick_window_rules(!suspended) {
+                    eprintln!("warn: {error}");
+                    tray.set_status(&format!("window-tools — {error}"));
+                }
+                if !suspended {
+                    dialogs::tick(cfg.settings.quick_switch);
+                }
             }
             _ => {}
         }
@@ -1563,6 +1691,7 @@ fn reload(
         *cfg = new;
         app.set_gap(cfg.settings.gap);
         app.set_app_toggle(cfg.modules.app_toggle.clone());
+        app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
         mouse::set_modifiers(cfg.settings.drag_modifier);
         *bottom_timer = reset_bottom_timer(*bottom_timer, cfg.settings.bottom_reassert_ms);
         tray.set_status("window-tools — config reloaded (hotkeys suspended)");
@@ -1580,6 +1709,7 @@ fn reload(
         *cfg = old;
         app.set_gap(cfg.settings.gap);
         app.set_app_toggle(cfg.modules.app_toggle.clone());
+        app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
         mouse::set_modifiers(cfg.settings.drag_modifier);
         unregister_hotkeys(&mut app.p);
         let _ = register_hotkeys(&mut app.p, &cfg.bindings);
@@ -1590,6 +1720,7 @@ fn reload(
     }
     app.set_gap(cfg.settings.gap);
     app.set_app_toggle(cfg.modules.app_toggle.clone());
+    app.set_window_rules(&cfg.modules.rectangle, &cfg.modules.start_up);
     mouse::set_modifiers(cfg.settings.drag_modifier);
     *bottom_timer = reset_bottom_timer(*bottom_timer, cfg.settings.bottom_reassert_ms);
     if let Some(msg) = config::conflict_message(&failed) {

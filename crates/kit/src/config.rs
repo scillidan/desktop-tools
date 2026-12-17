@@ -411,6 +411,18 @@ pub fn expand_env(input: &str) -> String {
     output
 }
 
+/// Expand an application path, including Scoop's conventional per-user root
+/// when SCOOP is not explicitly present in the environment.
+pub fn expand_app_path(path: &Path) -> PathBuf {
+    let expanded = expand_env(&path.to_string_lossy());
+    let Ok(profile) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) else {
+        return PathBuf::from(expanded);
+    };
+    let scoop = Path::new(&profile).join("Scoop");
+    let expanded = expanded.replacen("${env:SCOOP}", &scoop.to_string_lossy(), 1);
+    PathBuf::from(expanded.replacen("${env:USERPROFILE}", &profile, 1))
+}
+
 /// Spawn a fresh copy with the same profile override, then let the caller quit.
 pub fn restart_self() {
     let Ok(me) = std::env::current_exe() else {

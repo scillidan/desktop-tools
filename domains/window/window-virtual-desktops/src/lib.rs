@@ -13,7 +13,8 @@ use std::ffi::c_void;
 use std::ptr::null_mut;
 use windows::core::{IUnknown, Interface, GUID, HRESULT};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL, CLSCTX_LOCAL_SERVER};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 
 const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xC2F03A33_21F5_47FA_B4BB_156362A2F239);
 const IID_SERVICE_PROVIDER: GUID = GUID::from_u128(0x6D5140C1_7436_11CE_8034_00AA006009FA);
@@ -276,6 +277,43 @@ pub fn move_window_to(hwnd: HWND, n: u8) -> Result<()> {
             ),
             "MoveViewToDesktop failed",
         )
+    }
+}
+
+/// Move a newly created window onto the desktop the user is currently viewing.
+/// The public per-window COM API performs the move; this never switches desktops.
+pub fn move_window_to_current(hwnd: HWND) -> Result<()> {
+    unsafe {
+        com_init()?;
+        let manager =
+            CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL)
+                .context("IVirtualDesktopManager is unavailable")?;
+        if manager.IsWindowOnCurrentVirtualDesktop(hwnd)?.as_bool() {
+            return Ok(());
+        }
+        let internal = manager_internal()?;
+        let mut current = null_mut();
+        check(
+            ((*vtbl::<InternalVtbl>(internal.raw())).get_current_desktop)(
+                internal.raw(),
+                &mut current,
+            ),
+            "GetCurrentDesktop failed",
+        )?;
+        let current = Com(current);
+        let mut desktop = GUID::default();
+        check(
+            ((*vtbl::<VirtualDesktopVtbl>(current.raw())).get_id)(current.raw(), &mut desktop),
+            "GetId(current desktop) failed",
+        )?;
+        manager
+            .MoveWindowToDesktop(hwnd, &desktop)
+            .context("MoveWindowToDesktop(current) failed")?;
+        anyhow::ensure!(
+            manager.IsWindowOnCurrentVirtualDesktop(hwnd)?.as_bool(),
+            "window is still not on the current virtual desktop"
+        );
+        Ok(())
     }
 }
 

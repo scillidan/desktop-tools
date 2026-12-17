@@ -5,14 +5,16 @@
 
 use crate::config::Action;
 use crate::layout::{Rect, SizeSpec};
-use anyhow::Result;
-use std::path::Path;
+use anyhow::{Context, Result};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use window_app_switch::{Switcher, SwitcherPlatform};
 use window_app_toggle::{AppKind, AppToggle, AppTogglePlatform};
 use window_maximize_minimize::{MaximizeMinimize, MaximizeMinimizeAction};
 use window_on_top_bottom::{OnTopBottom, OnTopBottomAction};
-use window_rectangle::{Rectangle, RectangleAction};
+use window_rectangle::{config::AppRule, Rectangle, RectangleAction};
 use window_resize::Resize;
+use window_start_up::{StartUp, StartUpConfig, StartUpEvent, StartUpPlatform};
 
 use crate::history::History;
 pub use window_core::{Monitor, WinId};
@@ -30,6 +32,10 @@ pub trait Platform {
         None
     }
     fn is_zonable(&self, id: WinId) -> bool;
+    /// Whether the handle still refers to a window, even if temporarily hidden.
+    fn window_exists(&self, id: WinId) -> bool {
+        self.is_zonable(id)
+    }
     /// Full window rect, including invisible resize borders.
     fn window_rect(&self, id: WinId) -> Option<Rect>;
     /// Visible frame rect (DWM extended frame bounds on Windows).
@@ -56,12 +62,40 @@ pub trait Platform {
     fn app_windows(&self, _exe: &Path) -> Vec<WinId> {
         Vec::new()
     }
+    /// All top-level application windows, including minimized windows.
+    fn all_windows(&self) -> Vec<WinId> {
+        self.foreground().into_iter().collect()
+    }
+    fn window_executable(&self, _id: WinId) -> Option<PathBuf> {
+        None
+    }
+    fn same_executable(&self, id: WinId, exe: &Path) -> bool {
+        self.window_executable(id).as_deref() == Some(exe)
+    }
     fn focus(&self, id: WinId) -> Result<()>;
+
+    /// Process operations used by Start Up. They must never force-kill.
+    fn processes(&self, _exe: &Path) -> Result<Vec<u32>> {
+        anyhow::bail!("process inspection is not supported on this platform")
+    }
+    fn close_processes(&self, _exe: &Path, _pids: &[u32]) -> Result<()> {
+        anyhow::bail!("safe application restart is not supported on this platform")
+    }
+    fn launch_app(&self, app: &window_app_toggle::config::AppConfig) -> Result<()> {
+        std::process::Command::new(&app.command)
+            .args(&app.args)
+            .spawn()
+            .with_context(|| format!("cannot launch {}", app.command.display()))?;
+        Ok(())
+    }
 
     fn switch_desktop(&self, _n: u8) -> Result<()> {
         anyhow::bail!("virtual desktops are not supported on this platform")
     }
     fn move_to_desktop(&self, _id: WinId, _n: u8) -> Result<()> {
+        anyhow::bail!("virtual desktops are not supported on this platform")
+    }
+    fn move_to_current_desktop(&self, _id: WinId) -> Result<()> {
         anyhow::bail!("virtual desktops are not supported on this platform")
     }
     fn next_desktop(&self) -> Result<()> {
@@ -192,6 +226,30 @@ impl<P: Platform> AppTogglePlatform for AppToggleBackend<'_, P> {
     }
 }
 
+struct StartUpBackend<'a, P>(&'a mut P);
+
+impl<P: Platform> StartUpPlatform for StartUpBackend<'_, P> {
+    fn processes(&mut self, exe: &Path) -> Result<Vec<u32>> {
+        self.0.processes(exe)
+    }
+
+    fn close_processes(&mut self, exe: &Path, pids: &[u32]) -> Result<()> {
+        self.0.close_processes(exe, pids)
+    }
+
+    fn launch(&mut self, app: &window_app_toggle::config::AppConfig) -> Result<()> {
+        self.0.launch_app(app)
+    }
+
+    fn app_windows(&mut self, exe: &Path) -> Vec<WinId> {
+        self.0.app_windows(exe)
+    }
+
+    fn is_zonable(&mut self, id: WinId) -> bool {
+        self.0.is_zonable(id)
+    }
+}
+
 pub struct App<P: Platform> {
     pub p: P,
     rectangle: Rectangle,
@@ -201,6 +259,11 @@ pub struct App<P: Platform> {
     switcher: Switcher,
     app_toggle: AppToggle,
     app_toggle_config: window_app_toggle::config::Config,
+    rectangle_rules: BTreeMap<String, AppRule>,
+    start_up: StartUp,
+    start_up_config: StartUpConfig,
+    seen_windows: HashSet<WinId>,
+    rules_initialized: bool,
     history: History,
 }
 
@@ -215,6 +278,11 @@ impl<P: Platform> App<P> {
             switcher: Switcher::default(),
             app_toggle: AppToggle::default(),
             app_toggle_config: window_app_toggle::config::Config::default(),
+            rectangle_rules: BTreeMap::new(),
+            start_up: StartUp::default(),
+            start_up_config: StartUpConfig::default(),
+            seen_windows: HashSet::new(),
+            rules_initialized: false,
             history: History::default(),
         }
     }
@@ -229,6 +297,99 @@ impl<P: Platform> App<P> {
 
     pub fn set_app_toggle(&mut self, config: window_app_toggle::config::Config) {
         self.app_toggle_config = config;
+    }
+
+    pub fn set_window_rules(
+        &mut self,
+        rectangle: &window_rectangle::config::RectangleConfig,
+        start_up: &StartUpConfig,
+    ) {
+        self.rectangle_rules = rectangle.apps.clone();
+        // Active Start Up jobs own their original cloned configuration.
+        self.start_up_config = start_up.clone();
+    }
+
+    pub fn start_up_now(&mut self) -> Vec<String> {
+        if self.start_up.is_busy() {
+            return Vec::new();
+        }
+        let events = self
+            .start_up
+            .trigger(&mut StartUpBackend(&mut self.p), &self.start_up_config.apps);
+        self.handle_start_up_events(events).0
+    }
+
+    /// Advance Start Up first, then apply Rectangle only to other new windows.
+    /// Live hidden windows stay in the baseline so showing them is not "new".
+    pub fn tick_window_rules(&mut self, apply_rectangle: bool) -> Vec<String> {
+        let events = self.start_up.tick(&mut StartUpBackend(&mut self.p));
+        let (mut errors, start_up_windows) = self.handle_start_up_events(events);
+        let current: HashSet<_> = self.p.all_windows().into_iter().collect();
+        self.seen_windows
+            .retain(|id| current.contains(id) || self.p.window_exists(*id));
+        let previous = self.seen_windows.clone();
+        self.seen_windows.extend(current.iter().copied());
+        self.seen_windows.extend(start_up_windows.iter().copied());
+        if !self.rules_initialized {
+            self.rules_initialized = true;
+            return errors;
+        }
+        if !apply_rectangle {
+            return errors;
+        }
+        for id in current.difference(&previous).copied() {
+            if start_up_windows.contains(&id) || !self.p.is_zonable(id) {
+                continue;
+            }
+            let rule = self
+                .rectangle_rules
+                .iter()
+                .find(|(_, rule)| self.p.same_executable(id, &rule.exe))
+                .map(|(name, rule)| (name.clone(), rule.place, rule.desktop));
+            if let Some((name, place, desktop)) = rule {
+                if let Err(error) = self.place_new_window(id, place, desktop) {
+                    errors.push(format!("Rectangle {name}: {error:#}"));
+                }
+            }
+        }
+        errors
+    }
+
+    fn handle_start_up_events(
+        &mut self,
+        events: Vec<StartUpEvent>,
+    ) -> (Vec<String>, HashSet<WinId>) {
+        let mut errors = Vec::new();
+        let mut windows = HashSet::new();
+        for event in events {
+            match event {
+                StartUpEvent::Ready { app, window } => {
+                    windows.insert(window);
+                    if let Err(error) = self.place_new_window(window, app.place, app.desktop) {
+                        errors.push(format!("Start Up window {window}: {error:#}"));
+                    }
+                }
+                StartUpEvent::Error(error) => errors.push(error),
+            }
+        }
+        (errors, windows)
+    }
+
+    fn place_new_window(
+        &mut self,
+        id: WinId,
+        place: Option<RectangleAction>,
+        desktop: Option<window_core::DesktopTarget>,
+    ) -> Result<()> {
+        match desktop {
+            Some(window_core::DesktopTarget::Current) => self.p.move_to_current_desktop(id)?,
+            Some(window_core::DesktopTarget::Number(n)) => self.p.move_to_desktop(id, n)?,
+            None => {}
+        }
+        if let Some(action) = place {
+            Rectangle::place(&WindowBackend(&self.p), self.rectangle.gap(), id, action)?;
+        }
+        Ok(())
     }
 
     pub fn swap_armed(&self) -> bool {
@@ -292,6 +453,14 @@ impl<P: Platform> App<P> {
                 AppKind::DoubleCommander,
                 &self.app_toggle_config.double_commander,
             ),
+            Action::StartUp => {
+                let errors = self.start_up_now();
+                if errors.is_empty() {
+                    Ok(())
+                } else {
+                    anyhow::bail!(errors.join("\n"))
+                }
+            }
             Action::ToggleAlwaysOnTop => self.pins.apply(
                 &WindowBackend(&self.p),
                 OnTopBottomAction::ToggleAlwaysOnTop,
@@ -362,6 +531,11 @@ mod tests {
         foreground: std::cell::Cell<WinId>,
         focused: std::cell::Cell<WinId>,
         app_windows: std::cell::RefCell<Vec<WinId>>,
+        windows: std::cell::RefCell<Vec<WinId>>,
+        executables: std::cell::RefCell<BTreeMap<WinId, PathBuf>>,
+        current_desktop_moves: std::cell::RefCell<Vec<WinId>>,
+        numbered_desktop_moves: std::cell::RefCell<Vec<(WinId, u8)>>,
+        launches: std::cell::Cell<usize>,
     }
 
     impl Platform for Mock {
@@ -417,6 +591,30 @@ mod tests {
         fn same_app_windows(&self, _id: WinId) -> Vec<WinId> {
             self.app_windows.borrow().clone()
         }
+        fn app_windows(&self, _exe: &Path) -> Vec<WinId> {
+            self.app_windows.borrow().clone()
+        }
+        fn all_windows(&self) -> Vec<WinId> {
+            self.windows.borrow().clone()
+        }
+        fn same_executable(&self, id: WinId, exe: &Path) -> bool {
+            self.executables.borrow().get(&id).map(PathBuf::as_path) == Some(exe)
+        }
+        fn processes(&self, _exe: &Path) -> Result<Vec<u32>> {
+            Ok(Vec::new())
+        }
+        fn launch_app(&self, _app: &window_app_toggle::config::AppConfig) -> Result<()> {
+            self.launches.set(self.launches.get() + 1);
+            Ok(())
+        }
+        fn move_to_current_desktop(&self, id: WinId) -> Result<()> {
+            self.current_desktop_moves.borrow_mut().push(id);
+            Ok(())
+        }
+        fn move_to_desktop(&self, id: WinId, n: u8) -> Result<()> {
+            self.numbered_desktop_moves.borrow_mut().push((id, n));
+            Ok(())
+        }
         fn focus(&self, id: WinId) -> Result<()> {
             self.focused.set(id);
             self.foreground.set(id);
@@ -446,7 +644,127 @@ mod tests {
             foreground: std::cell::Cell::new(1),
             focused: std::cell::Cell::new(1),
             app_windows: std::cell::RefCell::new(vec![1]),
+            windows: std::cell::RefCell::new(vec![1]),
+            executables: std::cell::RefCell::new(BTreeMap::new()),
+            current_desktop_moves: std::cell::RefCell::new(Vec::new()),
+            numbered_desktop_moves: std::cell::RefCell::new(Vec::new()),
+            launches: std::cell::Cell::new(0),
         }
+    }
+
+    fn rectangle_rules(
+        exe: &Path,
+        place: RectangleAction,
+    ) -> window_rectangle::config::RectangleConfig {
+        window_rectangle::config::RectangleConfig {
+            bindings: Vec::new(),
+            settings: Default::default(),
+            apps: BTreeMap::from([(
+                "editor".into(),
+                AppRule {
+                    exe: exe.to_path_buf(),
+                    place: Some(place),
+                    desktop: Some(window_core::DesktopTarget::Number(2)),
+                },
+            )]),
+        }
+    }
+
+    #[test]
+    fn rectangle_rules_place_only_new_top_level_windows_once() {
+        let exe = PathBuf::from(r"C:\Tools\editor.exe");
+        let mut app = App::new(mock());
+        app.set_window_rules(
+            &rectangle_rules(&exe, RectangleAction::MoveToLeft),
+            &StartUpConfig {
+                bindings: Vec::new(),
+                apps: BTreeMap::new(),
+            },
+        );
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(1).unwrap().w(), 600);
+        assert!(app.p.numbered_desktop_moves.borrow().is_empty());
+
+        app.p.windows.borrow_mut().push(2);
+        app.p.executables.borrow_mut().insert(2, exe.clone());
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2).unwrap().w(), 500);
+        assert_eq!(*app.p.numbered_desktop_moves.borrow(), [(2, 2)]);
+
+        let original = Rect {
+            l: 10,
+            t: 10,
+            r: 610,
+            b: 410,
+        };
+        app.p.move_window(2, original).unwrap();
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2), Some(original));
+        assert_eq!(app.p.numbered_desktop_moves.borrow().len(), 1);
+
+        app.p.windows.borrow_mut().retain(|id| *id != 2);
+        assert!(app.tick_window_rules(true).is_empty());
+        app.p.windows.borrow_mut().push(2);
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2), Some(original));
+        assert_eq!(app.p.numbered_desktop_moves.borrow().len(), 1);
+    }
+
+    #[test]
+    fn start_up_owns_only_the_window_it_launched() {
+        let exe = PathBuf::from(r"C:\Tools\editor.exe");
+        let start_up = StartUpConfig {
+            bindings: Vec::new(),
+            apps: BTreeMap::from([(
+                "editor".into(),
+                window_start_up::StartUpApp {
+                    app: window_app_toggle::config::AppConfig {
+                        exe: exe.clone(),
+                        command: exe.clone(),
+                        args: Vec::new(),
+                    },
+                    place: Some(RectangleAction::MoveToCenter),
+                    desktop: Some(window_core::DesktopTarget::Current),
+                },
+            )]),
+        };
+        let mut app = App::new(mock());
+        *app.p.app_windows.borrow_mut() = Vec::new();
+        app.set_window_rules(
+            &rectangle_rules(&exe, RectangleAction::MoveToLeft),
+            &start_up,
+        );
+        assert!(app.tick_window_rules(true).is_empty());
+        app.apply(Action::StartUp).unwrap();
+        assert_eq!(app.p.launches.get(), 1);
+
+        app.p.windows.borrow_mut().push(2);
+        *app.p.app_windows.borrow_mut() = vec![2];
+        app.p.executables.borrow_mut().insert(2, exe.clone());
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2).unwrap().l, 200);
+        assert_eq!(*app.p.current_desktop_moves.borrow(), [2]);
+        assert!(app.p.numbered_desktop_moves.borrow().is_empty());
+
+        app.p
+            .move_window(
+                2,
+                Rect {
+                    l: 10,
+                    t: 10,
+                    r: 610,
+                    b: 410,
+                },
+            )
+            .unwrap();
+        app.p.windows.borrow_mut().push(3);
+        *app.p.app_windows.borrow_mut() = vec![2, 3];
+        app.p.executables.borrow_mut().insert(3, exe);
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(3).unwrap().l, 0);
+        assert_eq!(app.p.window_rect(3).unwrap().r, 500);
+        assert_eq!(*app.p.numbered_desktop_moves.borrow(), [(3, 2)]);
+        assert_eq!(app.p.launches.get(), 1);
     }
 
     #[test]

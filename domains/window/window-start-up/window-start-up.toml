@@ -1,0 +1,17 @@
+# window-start-up.toml — changes apply on Reload.
+# One hotkey starts every app below, or gracefully closes and restarts it.
+# No applications are enabled by default.
+[bindings]
+"ctrl+alt+win+f11" = "startUp"
+
+# [apps.wezterm]
+# exe = '${env:SCOOP}\apps\wezterm\current\wezterm-gui.exe'
+# args = []
+# place = "moveToLeft"
+# desktop = "current"
+#
+# [apps.sublime]
+# exe = '${env:SCOOP}\apps\sublime-text\current\sublime_text.exe'
+# args = []
+# place = "moveToRight"
+# desktop = 2

@@ -1881,6 +1881,8 @@ name = "window-rectangle"
 version = "0.6.1"
 dependencies = [
  "anyhow",
+ "kit",
+ "toml 0.8.2",
  "window-core",
  "windows",
 ]
@@ -1893,6 +1895,18 @@ dependencies = [
  "kit",
  "window-core",
  "windows",
+]
+
+[[package]]
+name = "window-start-up"
+version = "0.6.1"
+dependencies = [
+ "anyhow",
+ "kit",
+ "toml 0.8.2",
+ "window-app-toggle",
+ "window-core",
+ "window-rectangle",
 ]
 
 [[package]]
@@ -1913,6 +1927,7 @@ dependencies = [
  "window-quick-switch",
  "window-rectangle",
  "window-resize",
+ "window-start-up",
  "window-virtual-desktops",
  "windows",
  "winresource",
