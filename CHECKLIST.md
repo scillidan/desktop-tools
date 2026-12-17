@@ -252,8 +252,7 @@ The host and other plugins are intentionally stopped. The staged standalone Scre
 - [x] Agent verified full fmt/test/Clippy/release/staging and ten-plugin smoke.
 - [x] Agent copied 45 files to `%USERPROFILE%\Scoop\persist\desktop-tools\Profile\User`; all 34 TOML files match the retained source byte-for-byte. The old target's test marker was backed up before removal.
 - [x] Scoop manifest commit `9210bb8` adds only `"persist": "Profile/User"`. Scoop without profile environment variables passed ten-plugin startup, child-path and hotkey checks. The staged host and its ten children now use the same persist directory; `DTTOOLS_PROFILE` was repointed there.
-- [x] Superseded by the completed `config` migration below; use the Post-v0.2.0
-      physical checklist for the current native-menu click.
+- [x] Superseded by the completed `config` migration below; use the Post-v0.2.0 physical checklist for the current native-menu click.
 
 ## Config directory migration
 
@@ -265,237 +264,83 @@ The host and other plugins are intentionally stopped. The staged standalone Scre
 
 ## Post-v0.2.0 Physical — shortened config: signed off
 
-- [x] The tray still has one host icon and the same feature groups. **Open Profile
-      Folder** opens `%USERPROFILE%\Scoop\apps\desktop-tools\current\config`,
-      the stable Scoop link to `persist\desktop-tools\config`.
-- [x] Open an existing TOML from that folder: personal bindings, Shell Keys
-      comments and other settings are still present; there is no second host or
-      duplicate plugin tray icon.
-- [x] Use a common hotkey such as `Ctrl+Alt+D`: Draw, its menu and the rest of
-      the suite behave as before the directory move.
+- [x] The tray still has one host icon and the same feature groups. **Open Profile Folder** opens `%USERPROFILE%\Scoop\apps\desktop-tools\current\config`, the stable Scoop link to `persist\desktop-tools\config`.
+- [x] Open an existing TOML from that folder: personal bindings, Shell Keys comments and other settings are still present; there is no second host or duplicate plugin tray icon.
+- [x] Use a common hotkey such as `Ctrl+Alt+D`: Draw, its menu and the rest of the suite behave as before the directory move.
 
 ## P11 — virtual-desktop Pin isolation
 
-- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass.
-      A real final-binary probe passed separate Pins on two desktops, both switch
-      directions, first Pin on a fresh desktop without a previously visible Frame,
-      desktop close and subsequent Frame deduplication without losing the Pin.
-- [ ] Physically create a Pin on each of two desktops. Each appears only on its
-      own desktop; switching back restores its position and image. Pins add no
-      taskbar or Alt+Tab entry, and drag, edge-resize, Esc/right-click still work.
-- [ ] On more than one monitor/DPI, confirm a Pin keeps its original geometry and
-      appearance. Close a desktop containing a Pin and confirm it remains usable
-      on the surviving desktop.
+- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass. A real final-binary probe passed separate Pins on two desktops, both switch directions, first Pin on a fresh desktop without a previously visible Frame, desktop close and subsequent Frame deduplication without losing the Pin.
+- [ ] Physically create a Pin on each of two desktops. Each appears only on its own desktop; switching back restores its position and image. Pins add no taskbar or Alt+Tab entry, and drag, edge-resize, Esc/right-click still work.
+- [ ] On more than one monitor/DPI, confirm a Pin keeps its original geometry and appearance. Close a desktop containing a Pin and confirm it remains usable on the surviving desktop.
 
 ## P12 — layered configuration, first slice
 
-- [x] Shared overlay tests pass for nested tables, scalar replacement, whole-array
-      replacement and explicit empty-array clearing. Existing full files keep the
-      same effective values; the sparse user file is never rewritten and the
-      separate `defaults/keyboard-switch.toml` reference tracks the shipped default.
-- [x] Keyboard Switch accepts an empty sparse file, rejects uninstalled declared
-      layouts, and does not invent US/Chinese layouts. Sparse menu toggles write
-      only their explicit setting. The Win11 follow-up below supersedes the original
-      opt-in CapsLock choice and the empty-InDefine no-op.
-- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass.
-      The final staged host has ten children on the existing Scoop config; its full
-      `keyboard-switch.toml` is byte-identical to the rollback copy and the generated
-      default reference matches the repository default.
+- [x] Shared overlay tests pass for nested tables, scalar replacement, whole-array replacement and explicit empty-array clearing. Existing full files keep the same effective values; the sparse user file is never rewritten and the separate `defaults/keyboard-switch.toml` reference tracks the shipped default.
+- [x] Keyboard Switch accepts an empty sparse file, rejects uninstalled declared layouts, and does not invent US/Chinese layouts. Sparse menu toggles write only their explicit setting. The Win11 follow-up below supersedes the original opt-in CapsLock choice and the empty-InDefine no-op.
+- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass. The final staged host has ten children on the existing Scoop config; its full `keyboard-switch.toml` is byte-identical to the rollback copy and the generated default reference matches the repository default.
 
 ## P13 — safe defaults and unavailable-target key handling
 
-- [x] Screen unit tests restrict pass-through to Frame-only global actions and
-      reject duplicate gate hotkeys. A real foreground-window probe verified that
-      `Ctrl+Enter` arrives exactly once with Ctrl held, both for an instant chord
-      and a 0.2-second hold; the hold path creates no synthetic Ctrl release.
-- [x] An isolated hosted Window probe with missing Double Commander/WezTerm paths
-      skipped both bindings, logged both warnings, allowed the ordinary hotkey to
-      be registered by another process, and exited cleanly. Pure configuration
-      parsing remains independent of installed machine paths.
-- [x] GoldenDict Auto-search defaults have empty group/search type in the correct
-      `[goldendict]` section; tests verify that empty means no group argument.
-      Existing user groups and bindings were not changed.
-- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass.
-      The complete Flameshot handoff, recording guard and daemon-reuse probe passed;
-      normal recording stop produced 30 decodable frames. All 34 user TOML files
-      remain byte-identical to the rollback copy; only the generated Keyboard Switch
-      reference is additional.
-- [ ] With no visible Screen Frame, press `Ctrl+Enter` in an application that uses
-      it: the application receives it once. With a visible Frame, Capture still works.
-- [ ] Confirm `Win+E` and ``Ctrl+` `` still toggle the installed Double Commander
-      and WezTerm targets, and Auto-search retains the existing personal groups.
+- [x] Screen unit tests restrict pass-through to Frame-only global actions and reject duplicate gate hotkeys. A real foreground-window probe verified that `Ctrl+Enter` arrives exactly once with Ctrl held, both for an instant chord and a 0.2-second hold; the hold path creates no synthetic Ctrl release.
+- [x] An isolated hosted Window probe with missing Double Commander/WezTerm paths skipped both bindings, logged both warnings, allowed the ordinary hotkey to be registered by another process, and exited cleanly. Pure configuration parsing remains independent of installed machine paths.
+- [x] GoldenDict Auto-search defaults have empty group/search type in the correct `[goldendict]` section; tests verify that empty means no group argument. Existing user groups and bindings were not changed.
+- [x] Full fmt/workspace tests/Clippy/release/staging and ten-plugin smoke pass. The complete Flameshot handoff, recording guard and daemon-reuse probe passed; normal recording stop produced 30 decodable frames. All 34 user TOML files remain byte-identical to the rollback copy; only the generated Keyboard Switch reference is additional.
+- [ ] With no visible Screen Frame, press `Ctrl+Enter` in an application that uses it: the application receives it once. With a visible Frame, Capture still works.
+- [ ] Confirm `Win+E` and ``Ctrl+` `` still toggle the installed Double Commander and WezTerm targets, and Auto-search retains the existing personal groups.
 
 ## P16 — Pin actions, editor pairs and active naming
 
-- [ ] Focus a Pin and press `Ctrl+C`: CopyQ contains the original image, and both
-      the Pin and its Frame close. A deliberate clipboard failure must leave the Pin.
-- [ ] `Ctrl+S` opens Save As and `Ctrl+Shift+S` quick-saves under
-      `Pictures\screen-tools`; compare PNG dimensions with the original capture.
-      Both paths retain the Pin, and cancelling Save As also retains it.
-- [ ] Make a normal Capture and short recording: new files use
-      `Pictures\screen-tools\screen-tools-*` and `Videos\screen-tools\screen-tools-*`.
-      Old `screen-tools-rs` files remain, and Task Manager shows `screen-tools`.
-- [ ] Open GoldenDict Search and Auto-search configs: comments say to create groups
-      in GoldenDict first; the live groups are `default` / `translate`, with no
-      `grammar`. Confirm both existing search hotkeys and Auto-search still work.
-- [ ] Set `[editor] command` in `core.toml`, then use the single Edit core.toml entry:
-      one editor process opens `defaults\core.toml` first and `core.toml` second,
-      with no Edit desktop-tools.toml entry. Check a hosted plugin and a Window/Screen
-      feature too. Toggle a plugin and confirm the editor command is retained.
-      Default references and sparse user patches must open together for these plugins too.
-- [ ] `ctrl+shift+alt+g` still toggles Auto-search after its user file became sparse.
-      AHK `^!+g` and `!xx` are intentionally unsupported, not silent fallbacks.
-- [x] Agent verified the merged core migration: host/plugins values are preserved,
-      the retired settings files are backed up outside the profile, and the generated
-      core reference contains `[editor]`. v0.3.0 passed the complete gate, fresh
-      ten-plugin smoke, CI run 45011185592 and Release run 45011201342. Its
-      6,511,628-byte asset matches both published hash sources. Scoop manifest
-      `ff90011` is published; real `scoop update` upgraded 0.2.0 to 0.3.0. Current
-      Scoop host has ten children on the same config and five representative
-      hotkeys remain occupied.
+- [ ] Focus a Pin and press `Ctrl+C`: CopyQ contains the original image, and both the Pin and its Frame close. A deliberate clipboard failure must leave the Pin.
+- [ ] `Ctrl+S` opens Save As and `Ctrl+Shift+S` quick-saves under `Pictures\screen-tools`; compare PNG dimensions with the original capture. Both paths retain the Pin, and cancelling Save As also retains it.
+- [ ] Make a normal Capture and short recording: new files use `Pictures\screen-tools\screen-tools-*` and `Videos\screen-tools\screen-tools-*`. Old `screen-tools-rs` files remain, and Task Manager shows `screen-tools`.
+- [ ] Open GoldenDict Search and Auto-search configs: comments say to create groups in GoldenDict first; the live groups are `default` / `translate`, with no `grammar`. Confirm both existing search hotkeys and Auto-search still work.
+- [ ] Set `[editor] command` in `core.toml`, then use the single Edit core.toml entry: one editor process opens `defaults\core.toml` first and `core.toml` second, with no Edit desktop-tools.toml entry. Check a hosted plugin and a Window/Screen feature too. Toggle a plugin and confirm the editor command is retained. Default references and sparse user patches must open together for these plugins too.
+- [ ] `ctrl+shift+alt+g` still toggles Auto-search after its user file became sparse. AHK `^!+g` and `!xx` are intentionally unsupported, not silent fallbacks.
+- [x] Agent verified the merged core migration: host/plugins values are preserved, the retired settings files are backed up outside the profile, and the generated core reference contains `[editor]`. v0.3.0 passed the complete gate, fresh ten-plugin smoke, CI run 45011185592 and Release run 45011201342. Its 6,511,628-byte asset matches both published hash sources. Scoop manifest `ff90011` is published; real `scoop update` upgraded 0.2.0 to 0.3.0. Current Scoop host has ten children on the same config and five representative hotkeys remain occupied.
 
 ## P18 — every user config is a patch
 
-- [x] Shared tests cover recursive tables, scalar/array replacement, empty-array
-      clearing, minimal-patch round trips, Window-only modifier-order normalization,
-      explicit Window `none` and Key Map `false` deletion, and nested App Toggle
-      migration. Exact Key Map text triggers are not normalized as hotkeys.
-- [x] A full SHA-256 backup preceded live migration. The production Rust merge/diff
-      implementation generated 29 patches with identical effective TOML; five other
-      user TOML files remained byte-identical. An isolated candidate profile passed
-      ten-plugin startup and five hotkey probes before the real profile was changed.
-- [ ] Open Edit config for GoldenDict, Window, Screen and Taskbar: the same editor
-      opens the complete default reference and the small user patch. Personal values
-      remain only in the user file; no merged default copy is written back.
-- [ ] Temporarily set an existing Window hotkey to `none`, Reload and confirm it is
-      disabled; remove that line, Reload and confirm the default returns. Repeat with
-      `false` for a default Key Map trigger if text replacement is in use.
-- [ ] Confirm the existing GoldenDict groups, App Toggle targets, `Ctrl+T` Pin,
-      `brave` Taskbar pin and normal window hotkeys still behave as before.
-- [x] Final gate: 340 tests passed / 10 ignored; fmt, Clippy, release, staging and a
-      genuinely fresh ten-plugin smoke passed. CI run 45031730409 and v0.4.0 Release
-      run 45031756963 passed. The 6,751,096-byte asset matches both published hash
-      sources; Scoop manifest `6d4b9ab` is published and the real update from 0.3.0
-      succeeded. Installed v0.4.0 host has ten children on the real sparse
-      profile; all 29 patches still match the verified candidates, five representative
-      hotkeys remain occupied, and startup is the single Scoop `current` entry.
+- [x] Shared tests cover recursive tables, scalar/array replacement, empty-array clearing, minimal-patch round trips, Window-only modifier-order normalization, explicit Window `none` and Key Map `false` deletion, and nested App Toggle migration. Exact Key Map text triggers are not normalized as hotkeys.
+- [x] A full SHA-256 backup preceded live migration. The production Rust merge/diff implementation generated 29 patches with identical effective TOML; five other user TOML files remained byte-identical. An isolated candidate profile passed ten-plugin startup and five hotkey probes before the real profile was changed.
+- [ ] Open Edit config for GoldenDict, Window, Screen and Taskbar: the same editor opens the complete default reference and the small user patch. Personal values remain only in the user file; no merged default copy is written back.
+- [ ] Temporarily set an existing Window hotkey to `none`, Reload and confirm it is disabled; remove that line, Reload and confirm the default returns. Repeat with `false` for a default Key Map trigger if text replacement is in use.
+- [ ] Confirm the existing GoldenDict groups, App Toggle targets, `Ctrl+T` Pin, `brave` Taskbar pin and normal window hotkeys still behave as before.
+- [x] Final gate: 340 tests passed / 10 ignored; fmt, Clippy, release, staging and a genuinely fresh ten-plugin smoke passed. CI run 45031730409 and v0.4.0 Release run 45031756963 passed. The 6,751,096-byte asset matches both published hash sources; Scoop manifest `6d4b9ab` is published and the real update from 0.3.0 succeeded. Installed v0.4.0 host has ten children on the real sparse profile; all 29 patches still match the verified candidates, five representative hotkeys remain occupied, and startup is the single Scoop `current` entry.
 
 ## P19 — environment paths and reference-only comments
 
-- [x] Shared tests cover standard `${env:NAME}` expansion, path preservation,
-      missing/malformed variables and comments-only empty patches. `$NAME`,
-      `${NAME}` and `%NAME%` stay literal. Expansion is limited to path/executable
-      settings, never arbitrary Key Map trigger text; the real editor-launcher test
-      finds its fake editor through `${env:TEMP}`.
-- [x] A real isolated recording with `USERHOME` pointed at a temporary directory
-      wrote `${env:USERHOME}/Videos/screen-tools-*.mp4`; ffprobe decoded 106 frames
-      and all ten plugins stopped cleanly. The machine's actual USERHOME is present.
-- [x] After a SHA-256 backup, 30 active user TOMLs contain no comments and parse to
-      exactly their prior values; four legacy archives are byte-identical. All 29
-      system references contain documentation, including Taskbar Pin syntax and
-      `taskbar-tools.exe --dump`. Backup: `p19-comment-backup-`.
-- [x] Final gate: 343 tests passed / 10 ignored; fmt, Clippy, release, staging and
-      fresh ten-plugin smoke passed. Fresh smoke asserts zero user-patch comments,
-      29 documented references, canonical path references and no legacy variable
-      syntax. Real staged host has ten children, five occupied hotkeys,
-      unchanged personal values and one Scoop current autostart.
-- [ ] Set `screen-record.toml` to `${env:USERHOME}/Videos/env-expand-check`, Reload,
-      and make a short recording. Confirm the MP4 appears in that directory, then
-      restore the previous sparse file. Open Capture/Record/App Toggle references:
-      they use `${env:USERPROFILE}` and carry help; user patches carry no comments.
+- [x] Shared tests cover standard `${env:NAME}` expansion, path preservation, missing/malformed variables and comments-only empty patches. `$NAME`, `${NAME}` and `%NAME%` stay literal. Expansion is limited to path/executable settings, never arbitrary Key Map trigger text; the real editor-launcher test finds its fake editor through `${env:TEMP}`.
+- [x] A real isolated recording with `USERHOME` pointed at a temporary directory wrote `${env:USERHOME}/Videos/screen-tools-*.mp4`; ffprobe decoded 106 frames and all ten plugins stopped cleanly. The machine's actual USERHOME is present.
+- [x] After a SHA-256 backup, 30 active user TOMLs contain no comments and parse to exactly their prior values; four legacy archives are byte-identical. All 29 system references contain documentation, including Taskbar Pin syntax and `taskbar-tools.exe --dump`. Backup: `p19-comment-backup-`.
+- [x] Final gate: 343 tests passed / 10 ignored; fmt, Clippy, release, staging and fresh ten-plugin smoke passed. Fresh smoke asserts zero user-patch comments, 29 documented references, canonical path references and no legacy variable syntax. Real staged host has ten children, five occupied hotkeys, unchanged personal values and one Scoop current autostart.
+- [ ] Set `screen-record.toml` to `${env:USERHOME}/Videos/env-expand-check`, Reload, and make a short recording. Confirm the MP4 appears in that directory, then restore the previous sparse file. Open Capture/Record/App Toggle references: they use `${env:USERPROFILE}` and carry help; user patches carry no comments.
 
 ## Win11 0.5.0 compatibility follow-up
 
-- [x] Reproduced the empty-definition failure with the installed 0.5.0 binary on
-      Windows 11 build 26300: the real registered-hotkey path owned `Ctrl+Alt+F12`
-      but left HKL `04090409` unchanged in `InDefine` with no `[[layout]]` entries.
-      Changing only the mode to `InAll` switched it to `08040804`, proving the
-      Win11 layout-change path works. The candidate release binary passed the same
-      empty-`InDefine` probe, switching HKL `08040804` to `04090409`; the hosted
-      plugin was gracefully restored after every probe.
-- [x] Regression tests require default CapsLock switching, preserve CapsLock when
-      a sparse user patch enables only ESC/CapsLock swap, and fall back to installed
-      layouts for empty `InDefine`. The default remains `swap_esc_caps = false` and
-      no layouts are invented.
-- [x] App Toggle defaults resolve `${env:SCOOP}` with a `%USERPROFILE%\Scoop`
-      fallback. The regression test failed against the old `%USERPROFILE%\Scoop`
-      resolution and passes against the actual `%SCOOP%`; the real candidate
-      Window plugin launched Double Commander through its registered Win+E path.
-      The pre-existing user WezTerm process was not closed or claimed as launched.
-- [x] Screen work-area probes measured identical physical pixels from the plain
-      API and the old fallback, while `SystemParametersInfoForDpi(SPI_GETWORKAREA)`
-      returned error 87 at 120 and 144 DPI. The candidate uses the supported plain
-      API; its real startup log reports `frame created` without the old warning.
-- [x] Final fmt/workspace tests/Clippy/release/staging passed (344 passed, 10
-      ignored). Real bottom/above/maximize/minimize/switch-back/desktop-pin tests
-      passed; the hosted candidate runs all ten plugins from one staged build.
-- [ ] On the final staged build, physically press CapsLock with no switch_hotkey
-      override: cycle through the existing layouts without changing native CapsLock
-      state. Enable Swap ESC/CapsLock: Esc switches layout, CapsLock sends one Esc,
-      and native CapsLock remains unchanged. Suspend/disable must release both keys.
-- [ ] Physically repeat App Toggle focus/return and swapWindows focus. Automated
-      focus assertions remain unverified because this background agent receives
-      `SetForegroundWindow was refused`; no foreground-compatibility fix is claimed.
+- [x] Reproduced the empty-definition failure with the installed 0.5.0 binary on Windows 11 build 26300: the real registered-hotkey path owned `Ctrl+Alt+F12` but left HKL `04090409` unchanged in `InDefine` with no `[[layout]]` entries. Changing only the mode to `InAll` switched it to `08040804`, proving the Win11 layout-change path works. The candidate release binary passed the same empty-`InDefine` probe, switching HKL `08040804` to `04090409`; the hosted plugin was gracefully restored after every probe.
+- [x] Regression tests require default CapsLock switching, preserve CapsLock when a sparse user patch enables only ESC/CapsLock swap, and fall back to installed layouts for empty `InDefine`. The default remains `swap_esc_caps = false` and no layouts are invented.
+- [x] App Toggle defaults resolve `${env:SCOOP}` with a `%USERPROFILE%\Scoop` fallback. The regression test failed against the old `%USERPROFILE%\Scoop` resolution and passes against the actual `%SCOOP%`; the real candidate Window plugin launched Double Commander through its registered Win+E path. The pre-existing user WezTerm process was not closed or claimed as launched.
+- [x] Screen work-area probes measured identical physical pixels from the plain API and the old fallback, while `SystemParametersInfoForDpi(SPI_GETWORKAREA)` returned error 87 at 120 and 144 DPI. The candidate uses the supported plain API; its real startup log reports `frame created` without the old warning.
+- [x] Final fmt/workspace tests/Clippy/release/staging passed (344 passed, 10 ignored). Real bottom/above/maximize/minimize/switch-back/desktop-pin tests passed; the hosted candidate runs all ten plugins from one staged build.
+- [ ] On the final staged build, physically press CapsLock with no switch_hotkey override: cycle through the existing layouts without changing native CapsLock state. Enable Swap ESC/CapsLock: Esc switches layout, CapsLock sends one Esc, and native CapsLock remains unchanged. Suspend/disable must release both keys.
+- [ ] Physically repeat App Toggle focus/return and swapWindows focus. Automated focus assertions remain unverified because this background agent receives `SetForegroundWindow was refused`; no foreground-compatibility fix is claimed.
 
 ## Window CLI, Start Up and stability follow-up — 
 
-- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings
-      denied, release and staging: 379 passed / 0 failed / 11 ignored across 63
-      suites. Five final staged CLI failure-path checks passed in an isolated
-      profile: invalid argument combinations, wait limit, strict missing PID and
-      arbitrary coordinates. Generated Start Up/Rectangle references also passed.
-- [ ] From the final staged `window-tools.exe`, verify a foreground Rectangle
-      one-shot and `--action moveToCenter --pid <new-pid> --wait-ms 5000`.
-      A nonexistent/windowless PID must fail without touching foreground or
-      last-active windows. Confirm `--pid` without `--action`, `--wait-ms`
-      without `--pid`, values above 60000 and arbitrary coordinates are rejected.
-- [ ] Rectangle: start a configured app and open a second main window. Both new
-      windows receive the configured preset once; pre-existing windows, later
-      manual moves and new tabs remain untouched. Switch desktops after a
-      `desktop = "current"` placement and confirm the window does not follow.
-      Test dragged-out tabs per target app and record that generic Win32 cannot
-      guarantee distinguishing them from ordinary new top-level windows.
-- [ ] Fully exit Sublime Text, then launch the configured `sublime_text.exe`
-      directly. Its new window must move to the currently viewed desktop once,
-      including when Sublime would otherwise reopen on its last-used desktop.
-- [ ] Start Up: configure two disposable test apps with distinct Rectangle
-      presets/desktops. Press and hold `Ctrl+Alt+Win+F11`; exactly one instance
-      of each starts and receives its Start Up placement. A second main window
-      uses Rectangle instead. A second batch safely closes every matching old
-      instance before opening one replacement; no `taskkill /F` or force-kill.
-- [ ] Start Up failure safety: leave an unsaved-changes prompt open, deny process
-      path inspection where practical, and exercise a close timeout. Each case
-      must leave the old process alone or still running, report the failure, and
-      launch no duplicate. Repeated hotkeys during an active batch do nothing.
-- [ ] App Toggle: with no WezTerm window, launch through its real hotkey and
-      compare the initial shell directory with an ordinary `wezterm-gui.exe`
-      launch. Repeat with an existing/minimized window to check no new copy.
-- [ ] Quick Switch: exercise automatic and manual navigation in the actual
-      native Open/Save dialogs that previously failed. Verify the whole folder
-      path is read back, Enter targets the file-name Edit rather than the
-      address bar, and an existing file-name argument is restored afterward.
-      Record each tested app; do not sign off non-native or inaccessible dialogs.
-- [ ] Keyboard Switch: with Swap ESC/CapsLock enabled, create a latched native
-      CapsLock state and Restart the plugin. Verify CapsLock is cleared before
-      normal input resumes, CapsLock sends one Esc, Esc switches layout, and
-      repeated Restart does not leave uppercase input latched.
-- [ ] Repeat the relevant hosted and standalone checks from one staged build,
-      restart the real host/plugins, and record executable paths. Unit/IPC
-      probes alone are not acceptance for global hotkeys, dialogs, process
-      closing, working directories, virtual desktops or CapsLock state.
+- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings denied, release and staging: 379 passed / 0 failed / 11 ignored across 63 suites. Five final staged CLI failure-path checks passed in an isolated profile: invalid argument combinations, wait limit, strict missing PID and arbitrary coordinates. Generated Start Up/Rectangle references also passed.
+- [ ] From the final staged `window-tools.exe`, verify a foreground Rectangle one-shot and `--action moveToCenter --pid <new-pid> --wait-ms 5000`. A nonexistent/windowless PID must fail without touching foreground or last-active windows. Confirm `--pid` without `--action`, `--wait-ms` without `--pid`, values above 60000 and arbitrary coordinates are rejected.
+- [ ] Rectangle: start a configured app and open a second main window. Both new windows receive the configured preset once; pre-existing windows, later manual moves and new tabs remain untouched. Switch desktops after a `desktop = "current"` placement and confirm the window does not follow. Test dragged-out tabs per target app and record that generic Win32 cannot guarantee distinguishing them from ordinary new top-level windows.
+- [ ] Fully exit Sublime Text, then launch the configured `sublime_text.exe` directly. Its new window must move to the currently viewed desktop once, including when Sublime would otherwise reopen on its last-used desktop.
+- [ ] Start Up: configure two disposable test apps with distinct Rectangle presets/desktops. Press and hold `Ctrl+Alt+Win+F11`; exactly one instance of each starts and receives its Start Up placement. A second main window uses Rectangle instead. A second batch safely closes every matching old instance before opening one replacement; no `taskkill /F` or force-kill.
+- [ ] Start Up failure safety: leave an unsaved-changes prompt open, deny process path inspection where practical, and exercise a close timeout. Each case must leave the old process alone or still running, report the failure, and launch no duplicate. Repeated hotkeys during an active batch do nothing.
+- [ ] App Toggle: with no WezTerm window, launch through its real hotkey and compare the initial shell directory with an ordinary `wezterm-gui.exe` launch. Repeat with an existing/minimized window to check no new copy.
+- [ ] Quick Switch: exercise automatic and manual navigation in the actual native Open/Save dialogs that previously failed. Verify the whole folder path is read back, Enter targets the file-name Edit rather than the address bar, and an existing file-name argument is restored afterward. Record each tested app; do not sign off non-native or inaccessible dialogs.
+- [ ] Keyboard Switch: with Swap ESC/CapsLock enabled, create a latched native CapsLock state and Restart the plugin. Verify CapsLock is cleared before normal input resumes, CapsLock sends one Esc, Esc switches layout, and repeated Restart does not leave uppercase input latched.
+- [ ] Repeat the relevant hosted and standalone checks from one staged build, restart the real host/plugins, and record executable paths. Unit/IPC probes alone are not acceptance for global hotkeys, dialogs, process closing, working directories, virtual desktops or CapsLock state.
 
 ## Portable executable defaults — 
 
-- [x] App Toggle and Rectangle defaults use bare executable image names instead
-      of installation-specific Scoop paths. Bare names match across installs;
-      absolute paths retain exact canonical matching. Start Up still requires
-      absolute paths for safe process closing, and Screen OCR no longer contains
-      a machine-specific `%SCOOP%` fallback.
-- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings
-      denied, release and staging: 381 passed / 0 failed / 11 ignored across 63
-      suites. Regression tests cover portable defaults, rejection of relative
-      paths, image-name matching and exact-path process enumeration.
-- [ ] Physically verify App Toggle launch/focus through a PATH shim and through
-      an absolute non-Scoop installation override. Verify the default Sublime
-      Rectangle rule with the actual installed location. PATH discovery and
-      cross-install image-name matching are not physical acceptance by themselves.
+- [x] App Toggle and Rectangle defaults use bare executable image names instead of installation-specific Scoop paths. Bare names match across installs; absolute paths retain exact canonical matching. Start Up still requires absolute paths for safe process closing, and Screen OCR no longer contains a machine-specific `%SCOOP%` fallback.
+- [x] Final `scripts/verify.ps1` passed fmt, workspace tests, Clippy with warnings denied, release and staging: 381 passed / 0 failed / 11 ignored across 63 suites. Regression tests cover portable defaults, rejection of relative paths, image-name matching and exact-path process enumeration.
+- [ ] Physically verify App Toggle launch/focus through a PATH shim and through an absolute non-Scoop installation override. Verify the default Sublime Rectangle rule with the actual installed location. PATH discovery and cross-install image-name matching are not physical acceptance by themselves.
