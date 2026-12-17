@@ -1,6 +1,6 @@
 # desktop-tools — merge architecture and staged plan
 
-Status: **design for review, **. This revision supersedes the  product-merge-only draft. No product code has been moved or changed by this revision.
+Status: **design for review**. This revision supersedes the product-merge-only draft. No product code has been moved or changed by this revision.
 
 This document is the gate before implementation. Each implementation phase is small, separately reviewable and separately verified. A phase is not complete until its automated checks and its hand-off physical checklist pass.
 
@@ -20,7 +20,7 @@ This document is the gate before implementation. Each implementation phase is sm
 
 ## 2. Audited starting point
 
-All six repositories (`desktop-tools`, `desktop-tools-rs`, `desktop-tools-rs-ex`, `keytools-rs`, `keyboard-tools-rs`, `taskbar-tools-rs`) had clean working trees when audited on.
+All six repositories (`desktop-tools`, `desktop-tools-rs`, `desktop-tools-rs-ex`, `keytools-rs`, `keyboard-tools-rs`, `taskbar-tools-rs`) had clean working trees when audited.
 
 | Source | Keep as authoritative | Relevant state |
 |---|---|---|
@@ -173,7 +173,7 @@ Native plugins and Window feature submenus sort alphabetically by display name; 
 - two-window `swapWindows`;
 - `scale.rs` from the old `dt-ocr`, moved as a separate reviewed change.
 
-**Confirmed P3b structure ().** Keep one `window-tools` process, but split the old monolith into native modules with explicit ownership:
+**Confirmed P3b structure.** Keep one `window-tools` process, but split the old monolith into native modules with explicit ownership:
 
 | Module | Owns | Later additions |
 |---|---|---|
@@ -458,7 +458,7 @@ Done when the user approves the design, including the proposed swap hotkey and t
 
 ### P1 — Prove and repair the existing host
 
-**Status : signed off.** §8 items 1–4, disabled→Restart state consistency and native-before-external ordering passed automated and physical checks. The previous single-repo P2–P6/P8 baseline is also accepted. Build identity and results are recorded in `keyboard-tools-rs/CHECKLIST.md` under “Merge P1 — host readiness”.
+**Status: signed off.** §8 items 1–4, disabled→Restart state consistency and native-before-external ordering passed automated and physical checks. The previous single-repo P2–P6/P8 baseline is also accepted. Build identity and results are recorded in `keyboard-tools-rs/CHECKLIST.md` under “Merge P1 — host readiness”.
 
 Work first in `keyboard-tools-rs`; do not move code yet.
 
@@ -470,7 +470,7 @@ Gate: one tray, all menu actions, no hosted dialogs, notifications, graceful qui
 
 ### P2 — Bootstrap `desktop-tools`
 
-**Status : signed off.** Hosted identity/grouping/lifecycle/autostart, host exit and the standalone keyboard-switch recheck all passed. See `CHECKLIST.md`.
+**Status: signed off.** Hosted identity/grouping/lifecycle/autostart, host exit and the standalone keyboard-switch recheck all passed. See `CHECKLIST.md`.
 
 - Import `keyboard-tools-rs` host/kit/plugin/five plugins exactly.
 - Rename the host to `desktop-tools`, add profile/autostart compatibility and four-group menu metadata and native-before-external ordering.
@@ -481,11 +481,11 @@ Gate: the same P8 physical checklist passes from `desktop-tools`, with only the 
 
 ### P3 — Import and modularize window
 
-**Status :** behavior import, feature ownership and P3c config split have 131 passing tests (plus eight intentionally ignored real-desktop tests), clean fmt/clippy/release/staging, six-plugin smoke and real wire-v3 checks for module reload, invalid-config rollback and Suspend/Resume/Quit. Hosted and standalone physical passes are signed off. Wire v3 adds nested submenus; use one staged package for host and all plugins.
+**Status:** behavior import, feature ownership and P3c config split have 131 passing tests (plus eight intentionally ignored real-desktop tests), clean fmt/clippy/release/staging, six-plugin smoke and real wire-v3 checks for module reload, invalid-config rollback and Suspend/Resume/Quit. Hosted and standalone physical passes are signed off. Wire v3 adds nested submenus; use one staged package for host and all plugins.
 
 - P3a: import `desktop-tools-rs` as `window-tools`; add profile/plugin/no-tray and menu IPC.
 - Migrate config/presets and autostart once; keep `--action`, `--pid`, `--config` and X11 standalone behavior.
-- P3b (approved ): extract the §4.1 native modules and their menu structure one at a time, with tests after each extraction; do not add feature redesign.
+- P3b (approved): extract the §4.1 native modules and their menu structure one at a time, with tests after each extraction; do not add feature redesign.
 - P3c (approved, after the P3 behavior baseline): give each native module its own config schema/parser/tests and edit entry; validate cross-file hotkey conflicts and reload all module configs atomically. Preserve legacy `window-tools.toml` compatibility and never silently rewrite user comments.
 - Temporarily keep current screen/suppress behavior until their owning phases, so there is no feature gap during migration.
 
@@ -493,7 +493,7 @@ Gate: all current window/desktop/QuickSwitch/mouse/undo physical checks pass, pl
 
 ### P4 — Add Key Map and move shell suppression
 
-**P4a status :** after physical feedback, suppression is a separate `keyboard-shell` / **Shell Keys** plugin with a real suspend/resume menu. The shared hook, 67-binding import and Window ownership removal pass 140 tests, clippy, release/staging and seven-plugin smoke. Wire probes verify both suspend transitions and clean Quit; the real profile preserves 67/67 rows. Physical P4 physical verification and sign-off completed on  after fixing low-level Shift translation for `#`, `>` and uppercase triggers.
+**P4a status:** after physical feedback, suppression is a separate `keyboard-shell` / **Shell Keys** plugin with a real suspend/resume menu. The shared hook, 67-binding import and Window ownership removal pass 140 tests, clippy, release/staging and seven-plugin smoke. Wire probes verify both suspend transitions and clean Quit; the real profile preserves 67/67 rows. Physical verification and sign-off were completed after fixing low-level Shift translation for `#`, `>` and uppercase triggers.
 
 Split into reviewable substeps:
 
@@ -504,7 +504,7 @@ Gate: §7's mapping and physical text comparisons pass with no residual/extra tr
 
 ### P5 — Import taskbar
 
-**Signed :** hosted and standalone physical passes are complete; 177 workspace tests and clippy pass. Taskbar is now one process with `taskbar-center` / `taskbar-hidden` / `taskbar-pin` crates, three alphabetically ordered feature submenus and separate TOMLs. Existing aggregates migrate to split files plus backups; neither Window nor Taskbar exposes a runtime aggregate config entry. Real wire verifies nested descriptions/separators, Suspend/Unpin/Quit and hotkey ownership; diagnostics run against the real Explorer and nine-plugin smoke passes. A real hidden-taskbar graceful Disable restored the taskbar; Enable restored its hotkey and original core file. Hosted and standalone physical acceptance is signed. Standalone regression testing exposed and fixed stable MenuId dispatch; group Suspend now pauses Center/Pin and restores Center's saved layout in addition to suspending the Hidden hotkey. Standalone Exit and worker cleanup were physically verified.
+**Signed off:** hosted and standalone physical passes are complete; 177 workspace tests and clippy pass. Taskbar is now one process with `taskbar-center` / `taskbar-hidden` / `taskbar-pin` crates, three alphabetically ordered feature submenus and separate TOMLs. Existing aggregates migrate to split files plus backups; neither Window nor Taskbar exposes a runtime aggregate config entry. Real wire verifies nested descriptions/separators, Suspend/Unpin/Quit and hotkey ownership; diagnostics run against the real Explorer and nine-plugin smoke passes. A real hidden-taskbar graceful Disable restored the taskbar; Enable restored its hotkey and original core file. Hosted and standalone physical acceptance is signed. Standalone regression testing exposed and fixed stable MenuId dispatch; group Suspend now pauses Center/Pin and restores Center's saved layout in addition to suspending the Hidden hotkey. Standalone Exit and worker cleanup were physically verified.
 
 - Add profile/hosted menu/IPC while preserving diagnostics and standalone mode.
 - Keep existing taskbar algorithms unchanged.
@@ -514,7 +514,7 @@ Gate: `--dump`, `--inspect`, `--once`, pin ordering, native/legacy centering, hi
 
 ### P6 — Rename and import screen
 
-- P6a: perform the complete `screen-tools-rs` rename in the old repo and verify the existing OCR/capture/recording physical suite. **Code/automated checks completed ** in old-repo commit `034d0e7`: 116 tests, clippy, release, hotkey occupation, new-instance mutex, config byte preservation and real renamed window classes pass. The documented `tools/physical.ps1` is absent; standalone tray, draw/resize, capture/OCR and Ctrl+Alt+R recording were physically signed on.
+- P6a: perform the complete `screen-tools-rs` rename in the old repo and verify the existing OCR/capture/recording physical suite. **Code/automated checks completed** in old-repo commit `034d0e7`: 116 tests, clippy, release, hotkey occupation, new-instance mutex, config byte preservation and real renamed window classes pass. The documented `tools/physical.ps1` is absent; standalone tray, draw/resize, capture/OCR and Ctrl+Alt+R recording were physically signed off.
 - P6b baseline: `screen-tools` is a hosted Screen plugin with shared profile and config migration, native-before-external registration, host notifications, custom Win32 IPC wakeup and no legacy hosted Quit hotkey. The original capture, OCR, recording, overlay and CLI code remains intact for subsequent per-module commits. Kit now owns the shared layout primitives; `window-core` re-exports them. Hosted Suspend releases/re-registers Screen hotkeys independently. Quit drops COM-owning frames before `CoUninitialize`; the real wire probe verifies exit code 0 rather than mere process disappearance.
 - P6b module commit 1: `screen-record` owns recording, audio, auto-stop and cleanup. The composition root still owns its hotkey and frame coordination; environment expansion is shared through kit. All six recording/audio tests moved with the implementation, and the hosted wire/ten-plugin smoke stayed green.
 - P6b module commit 2: `screen-capture` owns pixels, target selection, clipboard and PNG/file-dialog operations. The composition-root facade retains only capture transitions involving Frame or Pin, so feature code has no reverse UI dependency. All five capture tests moved; workspace tests and final wire/smoke checks passed.
@@ -553,7 +553,7 @@ Gate passed physically: two apps visibly exchange slots; same-window/Esc/timeout
 - Unify every suite/standalone executable and tray `.ico` in one visual style, including normal/suspended/error/disabled states. Keep hosted and standalone identities aligned and physically compare the final assets at common DPIs; do not mix this cosmetic pass into behavior migrations.
 - **P9a icon contract:** one shared rounded-keycap renderer, with letters and palettes identifying suite/plugin and host `D` replacing legacy keyboard `K`. Normal uses the owning color, Suspended/Disabled are grey, Error has a red badge, and Window's transient Reload success badge stays yellow. Embed the normal icon in every Windows executable; native Screen resources include its runtime states, while RGBA trays render the same glyph through kit. Generate 16/20/24/32/48/256 px entries from one source. Standalone Suspend updates the icon, including Screen and Taskbar, without changing behavior. Window retains Suspended+Success/Error combinations so Suspend cannot hide a reload result; Locker reuses the grey slashed state while locked. Regenerate all assets with `cargo run -p kit --example icons --target-dir target`; kit tests require all checked-in files to match. Screen keeps group-icon resource 1 for its Frame class and adds resources 2–4 for Suspended/Error/Disabled. P9a is physically signed off in commit `86c29c8`: hosted identity, Explorer large/small icons, and standalone Window/Screen/Taskbar/Shell Suspend/Resume all passed.
 - **P9b profile prerequisite complete:** the live profile was copied, not moved, to `%LOCALAPPDATA%\desktop-tools\Profile\User`; all 45 file hashes matched, the old profile remains byte-identical, and the host plus ten children now use the new path. `DTTOOLS_PROFILE` is persisted in HKCU so existing autostart resolves the same profile after login. This does not authorize deleting or archiving any source repository yet.
-- **P9b package step complete:** `scripts/package.ps1` runs verification/staging, refuses running repo-local executables, and produces one `dist/desktop-tools-<version>-win64.zip` plus SHA-256. A fresh extraction with an empty profile started all ten plugins; the archive has no profile files. CI reuses `verify.ps1`; tag releases reuse `package.ps1` and reject a tag/workspace version mismatch. Host `--version` and legacy/standalone autostart cleanup are implemented. CI and the `v0.1.0` tag release both passed on GitHub. The downloaded release zip matches its checksum and API digest; the new suite Scoop manifest is published as scoop-pile commit `fde211e`. Installation from `pile/desktop-tools`, shortcut creation, uninstall/reinstall profile persistence and a real ten-plugin Scoop-path host all pass. The user physically confirmed the new profile's Edit config path and ordinary hotkey/menu behavior, signing off P9b on. The six Scoop AHK manifests are separate products and must not be rewritten. The still-running legacy AHK KeyboardSwitch and KeyboardAutoSwitchBack processes were stopped; their two Startup shortcuts were moved, not deleted, to `%LOCALAPPDATA%\desktop-tools\legacy-startup-backup`. The replacement suite retained all four probed hotkeys. Other packages, settings and repositories remain untouched.
+- **P9b package step complete:** `scripts/package.ps1` runs verification/staging, refuses running repo-local executables, and produces one `dist/desktop-tools-<version>-win64.zip` plus SHA-256. A fresh extraction with an empty profile started all ten plugins; the archive has no profile files. CI reuses `verify.ps1`; tag releases reuse `package.ps1` and reject a tag/workspace version mismatch. Host `--version` and legacy/standalone autostart cleanup are implemented. CI and the `v0.1.0` tag release both passed on GitHub. The downloaded release zip matches its checksum and API digest; the new suite Scoop manifest is published as scoop-pile commit `fde211e`. Installation from `pile/desktop-tools`, shortcut creation, uninstall/reinstall profile persistence and a real ten-plugin Scoop-path host all pass. The user physically confirmed the new profile's Edit config path and ordinary hotkey/menu behavior, signing off the package step. The six Scoop AHK manifests are separate products and must not be rewritten. The still-running legacy AHK KeyboardSwitch and KeyboardAutoSwitchBack processes were stopped; their two Startup shortcuts were moved, not deleted, to `%LOCALAPPDATA%\desktop-tools\legacy-startup-backup`. The replacement suite retained all four probed hotkeys. Other packages, settings and repositories remain untouched.
 - Apply shared-kit extraction one consumer per commit, repeating affected physical checks.
 - Produce standalone and suite packages, update Scoop and release workflows.
 - Verify clean profile, upgrade with existing profile, uninstall preserving profile and rollback of a failed plugin.
@@ -591,7 +591,7 @@ Hotkeys, hooks, tray state, focus, window geometry, clipboard, OCR, recording, l
 
 ## 13. Original design approval record
 
-The original review items are resolved: the four-domain/process architecture is implemented; `Ctrl+Win+Alt+X` is approved and physically accepted for swapWindows. Key Map's original no-prefix rule was superseded by the deterministic prefix rewrite above on. Current follow-up work is tracked below rather than in this historical approval section.
+The original review items are resolved: the four-domain/process architecture is implemented; `Ctrl+Win+Alt+X` is approved and physically accepted for swapWindows. Key Map's original no-prefix rule was superseded by the deterministic prefix rewrite above. Current follow-up work is tracked below rather than in this historical approval section.
 
 ## 14. Post-v0.1.0 TODO
 
@@ -599,7 +599,7 @@ This is the canonical follow-up queue. `CHECKLIST.md` retains physical acceptanc
 
 ### Maintenance gates
 
-- [x] After a real Windows reboot (boot ), Scoop autostart created one new host, a verified process at, with ten hosted plugins using `current\config`. There is exactly one suite Run entry targeting Scoop `current`, no legacy AHK or standalone Taskbar duplicate, no persistent profile override, all 34 TOML files still match the rollback copy, and four representative hotkeys remain owned. Preflight had corrected the previous staged Run target and retained its backup.
+- [x] After a real Windows reboot, Scoop autostart created one new host with ten hosted plugins using `current\config`. There is exactly one suite Run entry targeting Scoop `current`, no legacy AHK or standalone Taskbar duplicate, no persistent profile override, all 34 TOML files still match the rollback copy, and four representative hotkeys remain owned. Preflight had corrected the previous staged Run target and retained its backup.
 - [x] Closed the recording guard with the real external tools: while recording, `Ctrl+F` was rejected without starting Flameshot; normal stop produced 31 decodable frames. The full handoff mutex, hotkey release/restoration, daemon reuse and clean Quit regression also passed.
 - Legacy tools/repositories and their cleanup are user-owned; the agent performs no archival or deletion.
 
