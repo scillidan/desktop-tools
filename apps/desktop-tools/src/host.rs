@@ -68,6 +68,7 @@ fn suite_icon_state(has_error: bool, enabled_plugins: usize) -> kit::icon::State
 struct Hosted {
     plugin: Plugin,
     child: Option<Child>,
+    job: Option<Job>,
     stdin: Option<ChildStdin>,
     menu: MenuModel,
     ipc_status: Option<String>,
@@ -81,7 +82,6 @@ struct Hosted {
 }
 
 struct Host {
-    job: Job,
     profile: PathBuf,
     plugins_root: PathBuf,
     core_path: PathBuf,
@@ -126,6 +126,7 @@ impl Host {
             .map(|plugin| Hosted {
                 plugin,
                 child: None,
+                job: None,
                 stdin: None,
                 menu: MenuModel::default(),
                 ipc_status: None,
@@ -140,7 +141,6 @@ impl Host {
             .collect();
         let (events_tx, events_rx) = mpsc::channel();
         let mut host = Host {
-            job: Job::new()?,
             log_dir: profile.join("logs"),
             profile,
             plugins_root,
@@ -419,11 +419,8 @@ impl Host {
 
         for i in 0..self.plugins.len() {
             let mut exited = false;
-            let wait = self.plugins[i]
-                .child
-                .as_mut()
-                .map(|child| (child.id(), child.try_wait()));
-            if let Some((pid, wait)) = wait {
+            let wait = self.plugins[i].child.as_mut().map(|child| child.try_wait());
+            if let Some(wait) = wait {
                 match wait {
                     Ok(Some(_)) => exited = true,
                     Ok(None) => {
@@ -446,11 +443,9 @@ impl Host {
                     .unwrap_or_default();
                 if self.plugins[i].stopping && stop_step(exited, stop_elapsed) == StopStep::Force {
                     let id = &self.plugins[i].plugin.manifest.id;
-                    self.log(format!(
-                        "{id}: graceful stop timed out; killing process tree"
-                    ));
-                    kill_tree(pid);
+                    self.log(format!("{id}: graceful stop timed out; killing plugin"));
                     if let Some(child) = self.plugins[i].child.as_mut() {
+                        let _ = child.kill();
                         let _ = child.wait();
                     }
                     exited = true;
@@ -458,6 +453,7 @@ impl Host {
             }
             if exited {
                 self.plugins[i].child = None;
+                self.plugins[i].job = None;
                 self.plugins[i].stdin = None;
                 self.plugins[i].menu = MenuModel::default();
                 self.plugins[i].ipc_status = None;
@@ -657,15 +653,9 @@ impl Host {
             self.plugins[idx].restarts = 0;
         }
         let plugin = &self.plugins[idx].plugin;
-        let result = spawn_plugin(
-            plugin,
-            &self.profile,
-            &self.log_dir,
-            &self.job,
-            &self.events_tx,
-        );
+        let result = spawn_plugin(plugin, &self.profile, &self.log_dir, &self.events_tx);
         match result {
-            Ok((child, stdin)) => {
+            Ok((child, stdin, job)) => {
                 self.log(format!(
                     "{}: started pid {}",
                     plugin.manifest.id,
@@ -673,6 +663,7 @@ impl Host {
                 ));
                 let hosted = &mut self.plugins[idx];
                 hosted.child = Some(child);
+                hosted.job = Some(job);
                 hosted.stdin = Some(stdin);
                 hosted.menu = MenuModel::default();
                 hosted.ipc_status = None;
@@ -688,6 +679,7 @@ impl Host {
                 self.log(format!("{id}: cannot start: {e:#}"));
                 let hosted = &mut self.plugins[idx];
                 hosted.child = None;
+                hosted.job = None;
                 hosted.stdin = None;
                 hosted.menu = MenuModel::default();
                 hosted.ipc_status = None;
@@ -713,6 +705,7 @@ impl Host {
         hosted.next_start = None;
         hosted.restart_after_stop = false;
         if hosted.child.is_none() {
+            hosted.job = None;
             hosted.status = Status::Stopped;
             hosted.stopping = false;
             hosted.stop_started = None;
@@ -756,9 +749,10 @@ impl Host {
     fn force_stop_all(&mut self) {
         for hosted in &mut self.plugins {
             if let Some(mut child) = hosted.child.take() {
-                kill_tree(child.id());
+                let _ = child.kill();
                 let _ = child.wait();
             }
+            hosted.job = None;
             hosted.stdin = None;
             hosted.status = Status::Stopped;
             hosted.stopping = false;
@@ -896,9 +890,8 @@ fn spawn_plugin(
     plugin: &Plugin,
     profile: &Path,
     log_dir: &Path,
-    job: &Job,
     events_tx: &Sender<(String, Result<PluginEvent, String>)>,
-) -> Result<(Child, ChildStdin)> {
+) -> Result<(Child, ChildStdin, Job)> {
     let log_path = log_dir.join(format!("{}.log", plugin.manifest.id));
     let mut log = std::fs::OpenOptions::new()
         .create(true)
@@ -911,6 +904,7 @@ fn spawn_plugin(
         .unwrap_or(0);
     writeln!(log, "\n--- {} start {secs} ---", plugin.manifest.id)?;
 
+    let job = Job::new()?;
     let mut cmd = Command::new(plugin.dir.join(&plugin.manifest.exe));
     cmd.arg("--profile")
         .arg(profile)
@@ -948,7 +942,7 @@ fn spawn_plugin(
             kit::tray::post_wakeup(2);
         }
     });
-    Ok((child, stdin))
+    Ok((child, stdin, job))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -980,15 +974,6 @@ fn sync_autostart(desired: bool) -> Result<()> {
         kit::win::set_autostart(APP, desired)?;
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn kill_tree(pid: u32) {
-    use std::os::windows::process::CommandExt;
-    let _ = Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .status();
 }
 
 fn plugins_root() -> Result<PathBuf> {
@@ -1115,6 +1100,8 @@ mod tests {
             .spawn()
             .unwrap();
         let stdin = child.stdin.take().unwrap();
+        let job = Job::new().unwrap();
+        job.assign(&child).unwrap();
         let (events_tx, events_rx) = mpsc::channel();
         let hosted = Hosted {
             plugin: Plugin {
@@ -1132,6 +1119,7 @@ mod tests {
                 dir: root.clone(),
             },
             child: Some(child),
+            job: Some(job),
             stdin: Some(stdin),
             menu: MenuModel::default(),
             ipc_status: None,
@@ -1144,7 +1132,6 @@ mod tests {
             started_at: Some(Instant::now()),
         };
         Host {
-            job: Job::new().unwrap(),
             profile: root.clone(),
             plugins_root: root.clone(),
             core_path: root.join("core.toml"),

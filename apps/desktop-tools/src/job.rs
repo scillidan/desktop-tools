@@ -1,6 +1,5 @@
-//! Kill-on-close job object: if the host exits or crashes, Windows terminates
-//! every plugin process assigned to it. Explicit restarts still use
-//! `taskkill /T` so a single child tree can be replaced without the others.
+//! Per-plugin kill-on-close job object. User applications explicitly break away;
+//! plugin-owned descendants remain in the job and are cleaned up with it.
 
 use anyhow::{Context, Result};
 use std::process::Child;
@@ -8,7 +7,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
 };
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
@@ -18,7 +17,8 @@ impl Job {
     pub fn new() -> Result<Job> {
         let job = unsafe { CreateJobObjectW(None, None) }.context("CreateJobObjectW")?;
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
         let ok = unsafe {
             SetInformationJobObject(
                 job,

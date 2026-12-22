@@ -86,6 +86,14 @@ fn wait_for_process(pid: u32, timeout_ms: u32) {
     }
 }
 
+/// Launch a user-owned application outside the plugin's kill-on-close job.
+pub fn spawn_external(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB;
+
+    command.creation_flags(CREATE_BREAKAWAY_FROM_JOB.0).spawn()
+}
+
 /// Is `value_name` registered in HKCU Run?
 pub fn autostart_enabled(value_name: &str) -> bool {
     use windows::core::HSTRING;
