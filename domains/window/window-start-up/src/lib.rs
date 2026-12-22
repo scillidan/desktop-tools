@@ -1,4 +1,4 @@
-//! One hotkey that safely starts or restarts a configured application set.
+//! One hotkey that ensures a configured application set is running and placed.
 
 pub mod config;
 mod state;

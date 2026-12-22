@@ -6,13 +6,13 @@ use std::time::{Duration, Instant};
 use window_app_toggle::config::AppConfig;
 use window_core::WinId;
 
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOW_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// OS operations needed by the state machine. Implementations must match the
 /// complete executable path and must not force-kill a process.
 pub trait Platform {
     fn processes(&mut self, exe: &Path) -> Result<Vec<u32>>;
+    /// Retained for backend compatibility; ensure-running never closes processes.
     fn close_processes(&mut self, exe: &Path, pids: &[u32]) -> Result<()>;
     fn launch(&mut self, app: &AppConfig) -> Result<()>;
     fn app_windows(&mut self, exe: &Path) -> Vec<WinId>;
@@ -27,7 +27,6 @@ pub enum Event {
 
 #[derive(Clone)]
 enum Phase {
-    Closing { deadline: Instant },
     Launching { deadline: Instant },
     Done,
     Failed,
@@ -49,7 +48,7 @@ impl StartUp {
     pub fn is_busy(&self) -> bool {
         self.jobs
             .iter()
-            .any(|job| matches!(&job.phase, Phase::Closing { .. } | Phase::Launching { .. }))
+            .any(|job| matches!(&job.phase, Phase::Launching { .. }))
     }
 
     pub fn trigger<P: Platform>(
@@ -92,19 +91,24 @@ impl StartUp {
                     format!("cannot inspect running processes: {error:#}"),
                 )),
                 Ok(pids) if pids.is_empty() => launch(p, &mut job, now, &mut events),
-                Ok(mut pids) => {
-                    pids.sort_unstable();
-                    pids.dedup();
-                    match p.close_processes(&app.app.exe, &pids) {
-                        Ok(()) => {
-                            job.phase = Phase::Closing {
-                                deadline: now + CLOSE_TIMEOUT,
-                            };
-                        }
-                        Err(error) => events.push(failure(
+                Ok(_) => {
+                    let window = p
+                        .app_windows(&app.app.exe)
+                        .into_iter()
+                        .filter(|window| p.is_zonable(*window))
+                        .min();
+                    if let Some(window) = window {
+                        job.phase = Phase::Done;
+                        events.push(Event::Ready {
+                            app: app.clone(),
+                            window,
+                        });
+                    } else {
+                        events.push(failure(
                             name,
-                            format!("cannot close safely; leaving it running: {error:#}"),
-                        )),
+                            "matching process is running but has no usable main window; not launching a duplicate"
+                                .into(),
+                        ));
                     }
                 }
             }
@@ -117,39 +121,13 @@ impl StartUp {
         let mut events = Vec::new();
         for job in &mut self.jobs {
             match job.phase.clone() {
-                Phase::Closing { deadline } => {
-                    let running = match p.processes(&job.app.app.exe) {
-                        Ok(running) => running,
-                        Err(error) => {
-                            job.phase = Phase::Failed;
-                            events.push(failure(
-                                &job.name,
-                                format!(
-                                    "cannot verify that it closed; restart cancelled: {error:#}"
-                                ),
-                            ));
-                            continue;
-                        }
-                    };
-                    if !running.is_empty() {
-                        if now >= deadline {
-                            job.phase = Phase::Failed;
-                            events.push(failure(
-                                &job.name,
-                                "safe close timed out with matching processes still running; restart cancelled and no copy was started"
-                                    .into(),
-                            ));
-                        }
-                        continue;
-                    }
-                    launch(p, job, now, &mut events);
-                }
                 Phase::Launching { deadline } => {
                     let window = p
                         .app_windows(&job.app.app.exe)
                         .into_iter()
                         .filter(|window| !job.baseline.contains(window))
-                        .find(|window| p.is_zonable(*window));
+                        .filter(|window| p.is_zonable(*window))
+                        .min();
                     if let Some(window) = window {
                         job.phase = Phase::Done;
                         events.push(Event::Ready {
@@ -196,34 +174,48 @@ mod tests {
     use std::path::PathBuf;
 
     #[derive(Default)]
-    struct Mock {
+    struct MockApp {
         pids: Vec<u32>,
         windows: Vec<WinId>,
         launches: usize,
         closes: usize,
         fail_query: bool,
-        fail_close: bool,
+        fail_launch: bool,
+    }
+
+    #[derive(Default)]
+    struct Mock {
+        apps: BTreeMap<PathBuf, MockApp>,
+    }
+
+    impl Mock {
+        fn app(&mut self, exe: &Path) -> &mut MockApp {
+            self.apps.entry(exe.to_path_buf()).or_default()
+        }
     }
 
     impl Platform for Mock {
-        fn processes(&mut self, _exe: &Path) -> Result<Vec<u32>> {
-            anyhow::ensure!(!self.fail_query, "query denied");
-            Ok(self.pids.clone())
+        fn processes(&mut self, exe: &Path) -> Result<Vec<u32>> {
+            let app = self.app(exe);
+            anyhow::ensure!(!app.fail_query, "query denied");
+            Ok(app.pids.clone())
         }
 
-        fn close_processes(&mut self, _exe: &Path, _pids: &[u32]) -> Result<()> {
-            anyhow::ensure!(!self.fail_close, "application has no closable main window");
-            self.closes += 1;
+        fn close_processes(&mut self, exe: &Path, _pids: &[u32]) -> Result<()> {
+            self.app(exe).closes += 1;
             Ok(())
         }
 
-        fn launch(&mut self, _app: &AppConfig) -> Result<()> {
-            self.launches += 1;
+        fn launch(&mut self, config: &AppConfig) -> Result<()> {
+            let app = self.app(&config.exe);
+            app.launches += 1;
+            anyhow::ensure!(!app.fail_launch, "launch failed");
+            app.pids = vec![100];
             Ok(())
         }
 
-        fn app_windows(&mut self, _exe: &Path) -> Vec<WinId> {
-            self.windows.clone()
+        fn app_windows(&mut self, exe: &Path) -> Vec<WinId> {
+            self.app(exe).windows.clone()
         }
 
         fn is_zonable(&mut self, id: WinId) -> bool {
@@ -231,16 +223,20 @@ mod tests {
         }
     }
 
-    fn app() -> StartUpApp {
+    fn app_at(exe: &str) -> StartUpApp {
         StartUpApp {
             app: AppConfig {
-                exe: PathBuf::from(r"C:\Tools\app.exe"),
-                command: PathBuf::from(r"C:\Tools\app.exe"),
+                exe: PathBuf::from(exe),
+                command: PathBuf::from(exe),
                 args: Vec::new(),
             },
             place: None,
             desktop: None,
         }
+    }
+
+    fn app() -> StartUpApp {
+        app_at(r"C:\Tools\app.exe")
     }
 
     fn apps() -> BTreeMap<String, StartUpApp> {
@@ -253,10 +249,10 @@ mod tests {
         let mut state = StartUp::default();
         let now = Instant::now();
         assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
-        assert_eq!(p.launches, 1);
+        assert_eq!(p.app(&app().app.exe).launches, 1);
         assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
-        assert_eq!(p.launches, 1);
-        p.windows.push(10);
+        assert_eq!(p.app(&app().app.exe).launches, 1);
+        p.app(&app().app.exe).windows.push(10);
         let events = state.tick_at(&mut p, now);
         assert!(matches!(
             events.as_slice(),
@@ -267,23 +263,101 @@ mod tests {
     }
 
     #[test]
-    fn closes_original_pids_before_restarting_and_ignores_baseline_windows() {
-        let mut p = Mock {
-            pids: vec![20, 10],
-            windows: vec![5],
-            ..Mock::default()
-        };
+    fn running_application_is_reused_without_close_or_launch() {
+        let app = app();
+        let mut p = Mock::default();
+        p.app(&app.app.exe).pids = vec![20, 10, 20];
+        p.app(&app.app.exe).windows = vec![12, 99, 10];
         let mut state = StartUp::default();
         let now = Instant::now();
-        assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
-        assert_eq!(p.closes, 1);
-        assert_eq!(p.launches, 0);
-        p.windows.push(6);
-        assert!(state.tick_at(&mut p, now).is_empty());
-        p.pids.clear();
-        assert!(state.tick_at(&mut p, now).is_empty());
-        assert_eq!(p.launches, 1);
+
+        for _ in 0..2 {
+            let events = state.trigger_at(&mut p, &apps(), now);
+            assert!(matches!(
+                events.as_slice(),
+                [Event::Ready { window: 10, .. }]
+            ));
+            assert_eq!(p.app(&app.app.exe).launches, 0);
+            assert_eq!(p.app(&app.app.exe).closes, 0);
+        }
+    }
+
+    #[test]
+    fn running_application_without_usable_window_is_not_duplicated() {
+        let app = app();
+        let mut p = Mock::default();
+        p.app(&app.app.exe).pids = vec![10, 20];
+        p.app(&app.app.exe).windows = vec![99];
+        let mut state = StartUp::default();
+
+        let events = state.trigger(&mut p, &apps());
+
+        assert!(matches!(events.as_slice(), [Event::Error(_)]));
+        assert_eq!(p.app(&app.app.exe).launches, 0);
+        assert_eq!(p.app(&app.app.exe).closes, 0);
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn second_batch_reuses_done_job_and_retries_failed_job() {
+        let done = app_at(r"C:\Tools\done.exe");
+        let failed = app_at(r"C:\Tools\failed.exe");
+        let apps = BTreeMap::from([
+            ("done".into(), done.clone()),
+            ("failed".into(), failed.clone()),
+        ]);
+        let mut p = Mock::default();
+        p.app(&failed.app.exe).fail_query = true;
+        let mut state = StartUp::default();
+        let now = Instant::now();
+
+        let events = state.trigger_at(&mut p, &apps, now);
+        assert!(matches!(events.as_slice(), [Event::Error(_)]));
+        assert_eq!(p.app(&done.app.exe).launches, 1);
+        assert_eq!(p.app(&failed.app.exe).launches, 0);
+        p.app(&done.app.exe).windows.push(10);
         let events = state.tick_at(&mut p, now);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Ready { window: 10, .. }]
+        ));
+        assert!(!state.is_busy());
+
+        p.app(&failed.app.exe).fail_query = false;
+        let events = state.trigger_at(&mut p, &apps, now);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Ready { window: 10, .. }]
+        ));
+        assert_eq!(p.app(&done.app.exe).launches, 1);
+        assert_eq!(p.app(&done.app.exe).closes, 0);
+        assert_eq!(p.app(&failed.app.exe).launches, 1);
+        assert!(state.is_busy());
+
+        assert!(state.trigger_at(&mut p, &apps, now).is_empty());
+        assert_eq!(p.app(&done.app.exe).launches, 1);
+        assert_eq!(p.app(&failed.app.exe).launches, 1);
+        p.app(&failed.app.exe).windows.push(20);
+        let events = state.tick_at(&mut p, now);
+        assert!(matches!(
+            events.as_slice(),
+            [Event::Ready { window: 20, .. }]
+        ));
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn launch_ignores_windows_that_predate_the_batch() {
+        let app = app();
+        let mut p = Mock::default();
+        p.app(&app.app.exe).windows.push(5);
+        let mut state = StartUp::default();
+        let now = Instant::now();
+
+        assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
+        p.app(&app.app.exe).windows.push(6);
+        let events = state.tick_at(&mut p, now);
+
         assert!(matches!(
             events.as_slice(),
             [Event::Ready { window: 6, .. }]
@@ -291,72 +365,20 @@ mod tests {
     }
 
     #[test]
-    fn close_waits_for_every_matching_process_not_only_the_originals() {
-        let mut p = Mock {
-            pids: vec![10],
-            ..Mock::default()
-        };
+    fn launch_failure_is_reported_and_can_be_retried() {
+        let app = app();
+        let mut p = Mock::default();
+        p.app(&app.app.exe).fail_launch = true;
         let mut state = StartUp::default();
-        let now = Instant::now();
-        assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
-        p.pids = vec![20];
-        assert!(state.tick_at(&mut p, now).is_empty());
-        assert_eq!(p.launches, 0);
-        p.pids.clear();
-        assert!(state.tick_at(&mut p, now).is_empty());
-        assert_eq!(p.launches, 1);
-    }
 
-    #[test]
-    fn close_timeout_or_query_failure_never_launches_a_copy() {
-        for fail_query in [false, true] {
-            let mut p = Mock {
-                pids: vec![10],
-                fail_query,
-                ..Mock::default()
-            };
-            let mut state = StartUp::default();
-            let now = Instant::now();
-            let initial = state.trigger_at(&mut p, &apps(), now);
-            if fail_query {
-                assert_eq!(initial.len(), 1);
-                assert_eq!(p.closes, 0);
-                continue;
-            }
-            let events = state.tick_at(&mut p, now + CLOSE_TIMEOUT);
-            assert!(matches!(events.as_slice(), [Event::Error(_)]));
-            assert_eq!(p.launches, 0);
-            assert!(!state.is_busy());
-        }
-    }
-
-    #[test]
-    fn close_query_failure_cancels_the_restart() {
-        let mut p = Mock {
-            pids: vec![10],
-            ..Mock::default()
-        };
-        let mut state = StartUp::default();
-        let now = Instant::now();
-        assert!(state.trigger_at(&mut p, &apps(), now).is_empty());
-        p.fail_query = true;
-        let events = state.tick_at(&mut p, now);
-        assert!(matches!(events.as_slice(), [Event::Error(_)]));
-        assert_eq!(p.launches, 0);
-        assert!(!state.is_busy());
-    }
-
-    #[test]
-    fn unsafe_close_is_left_untouched() {
-        let mut p = Mock {
-            pids: vec![10],
-            fail_close: true,
-            ..Mock::default()
-        };
-        let mut state = StartUp::default();
         let events = state.trigger(&mut p, &apps());
         assert!(matches!(events.as_slice(), [Event::Error(_)]));
-        assert_eq!(p.launches, 0);
+        assert_eq!(p.app(&app.app.exe).launches, 1);
+        assert!(!state.is_busy());
+
+        p.app(&app.app.exe).fail_launch = false;
+        assert!(state.trigger(&mut p, &apps()).is_empty());
+        assert_eq!(p.app(&app.app.exe).launches, 2);
     }
 
     #[test]
