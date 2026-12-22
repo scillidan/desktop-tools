@@ -1,7 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-//! goldendict-auto-search: bind windows (hotkey on the window under the
-//! cursor) so double-clicking a word copies+queries GoldenDict, and/or so
+//! goldendict-auto-search: bind the foreground app window so double-clicking
+//! a word copies+queries GoldenDict, and/or so
 //! clipboard changes inside bound windows query it.
 //! Ported from AHK-GoldenDictAutoSearch.
 //!
@@ -21,28 +21,11 @@ use std::collections::HashSet;
 #[cfg(windows)]
 use std::path::Path;
 #[cfg(windows)]
-use std::process::{Child, Command};
-#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 #[cfg(windows)]
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 #[cfg(windows)]
-use std::time::{Duration, Instant};
-
-#[cfg(windows)]
-struct OwnedGoldenDict {
-    child: Child,
-    last_used: Instant,
-}
-
-#[cfg(windows)]
-static GOLDENDICT: Mutex<Option<OwnedGoldenDict>> = Mutex::new(None);
-#[cfg(windows)]
-static IDLE_REAPER_RUNNING: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
-static IDLE_EXIT_ENABLED: AtomicBool = AtomicBool::new(true);
-#[cfg(windows)]
-static IDLE_EXIT_SECS: AtomicU64 = AtomicU64::new(900);
+static GOLDENDICT: kit::goldendict::GoldenDict = kit::goldendict::GoldenDict::new();
 
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
@@ -197,8 +180,7 @@ fn on_left_up(
     if !dc_enabled {
         return;
     }
-    let fg_bound = win::foreground_hwnd()
-        .and_then(win::process_name)
+    let fg_bound = win::foreground_app_process()
         .is_some_and(|name| bound.read().map(|b| b.contains(&name)).unwrap_or(false));
     if !fg_bound {
         return;
@@ -450,8 +432,10 @@ fn run() -> anyhow::Result<()> {
     let popup = Arc::new(AtomicBool::new(
         gd.clipboard_hotkey_enabled.unwrap_or(false),
     ));
-    IDLE_EXIT_ENABLED.store(gd.idle_exit.unwrap_or(true), Ordering::SeqCst);
-    IDLE_EXIT_SECS.store(gd.idle_exit_secs.unwrap_or(900), Ordering::SeqCst);
+    GOLDENDICT.configure(
+        gd.idle_exit.unwrap_or(true),
+        Duration::from_secs(gd.idle_exit_secs.unwrap_or(900)),
+    );
     let mut dc_enabled = st.double_click_enabled.unwrap_or(true);
     let cb_enabled_cfg = st.clipboard_enabled.unwrap_or(false);
     let toggle_combo: Combo = hk
@@ -509,7 +493,7 @@ fn run() -> anyhow::Result<()> {
             }
             cb_seq.store(seq, Ordering::SeqCst);
             let clip_text = clipboard_text().trim().to_string();
-            let fg_name = win::foreground_hwnd().and_then(win::process_name);
+            let fg_name = win::foreground_app_process();
             let fg_bound = fg_name
                 .as_ref()
                 .is_some_and(|name| bound.read().map(|b| b.contains(name)).unwrap_or(false));
@@ -578,14 +562,9 @@ fn run() -> anyhow::Result<()> {
         )?;
         kit::tray::run_headless(Some(&hotkeys), |event| match event {
             Event::Hotkey(label) if label == "toggle" => {
-                let Some(hwnd) = win::hwnd_under_cursor() else {
-                    let _ = link.status("No window under cursor");
-                    let _ = link.notify(APP, "No window under cursor");
-                    return;
-                };
-                let Some(name) = win::process_name(hwnd) else {
-                    let _ = link.status("Cannot get window info");
-                    let _ = link.notify(APP, "Cannot get window info");
+                let Some(name) = win::foreground_app_process() else {
+                    let _ = link.status("No eligible foreground app window");
+                    let _ = link.notify(APP, "No eligible foreground app window");
                     return;
                 };
                 let now_bound = {
@@ -671,12 +650,11 @@ fn run() -> anyhow::Result<()> {
     tray.run(Some(&hotkeys), |tray, event| {
         match event {
             Event::Hotkey(label) if label == "toggle" => {
-                let Some(hwnd) = win::hwnd_under_cursor() else {
-                    win::center_tip("No window under cursor", Duration::from_millis(1500));
-                    return;
-                };
-                let Some(name) = win::process_name(hwnd) else {
-                    win::center_tip("Cannot get window info", Duration::from_millis(1500));
+                let Some(name) = win::foreground_app_process() else {
+                    win::center_tip(
+                        "No eligible foreground app window",
+                        Duration::from_millis(1500),
+                    );
                     return;
                 };
                 let mut b = bound.write().unwrap();
@@ -706,8 +684,7 @@ fn run() -> anyhow::Result<()> {
                 if !dc_enabled {
                     return;
                 }
-                let fg_bound = win::foreground_hwnd()
-                    .and_then(win::process_name)
+                let fg_bound = win::foreground_app_process()
                     .is_some_and(|name| bound.read().map(|b| b.contains(&name)).unwrap_or(false));
                 if !fg_bound {
                     return;
@@ -857,134 +834,14 @@ fn search_with_notify(
         query.chars().count()
     ));
     let args = search_args(group, popup, query);
-    let mut owned = GOLDENDICT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(instance) = owned.as_mut() {
-        match instance.child.try_wait() {
-            Ok(Some(_)) | Err(_) => *owned = None,
-            Ok(None) => {}
+    if let Err(e) = GOLDENDICT.query(exe, &args) {
+        let message = format!("Cannot start GoldenDict:\n{e:#}\n\nExecutable: {exe}");
+        if let Some(notifier) = notifier {
+            let _ = notifier.notify("goldendict-auto-search", message);
+        } else {
+            kit::win::message_box("goldendict-auto-search", &message);
         }
     }
-    // An unknown process state is conservatively treated as pre-existing: a
-    // query may still be sent, but this plugin must never acquire ownership.
-    let already_running = owned.is_some()
-        || match process_running(exe) {
-            Ok(running) => running,
-            Err(e) => {
-                debug_log(format!("cannot inspect GoldenDict process: {e:#}"));
-                true
-            }
-        };
-    match Command::new(exe).args(args).spawn() {
-        Ok(child) => {
-            let now = Instant::now();
-            let started = if let Some(instance) = owned.as_mut() {
-                instance.last_used = now;
-                false
-            } else if already_running {
-                debug_log("GoldenDict reused; idle exit does not own it");
-                false
-            } else {
-                *owned = Some(OwnedGoldenDict {
-                    child,
-                    last_used: now,
-                });
-                debug_log("GoldenDict started; idle exit owns it");
-                true
-            };
-            drop(owned);
-            if started && !IDLE_REAPER_RUNNING.swap(true, Ordering::AcqRel) {
-                std::thread::spawn(|| loop {
-                    std::thread::sleep(Duration::from_secs(1));
-                    let mut owned = GOLDENDICT.lock().unwrap_or_else(|e| e.into_inner());
-                    reap_idle(
-                        &mut owned,
-                        IDLE_EXIT_ENABLED.load(Ordering::Acquire),
-                        Duration::from_secs(IDLE_EXIT_SECS.load(Ordering::Acquire)),
-                    );
-                });
-            }
-        }
-        Err(e) => {
-            let message = format!("Cannot start GoldenDict:\n{e:#}\n\nExecutable: {exe}");
-            if let Some(notifier) = notifier {
-                let _ = notifier.notify("goldendict-auto-search", message);
-            } else {
-                kit::win::message_box("goldendict-auto-search", &message);
-            }
-        }
-    }
-}
-
-#[cfg(windows)]
-fn reap_idle(owned: &mut Option<OwnedGoldenDict>, enabled: bool, timeout: Duration) {
-    let Some(instance) = owned.as_mut() else {
-        return;
-    };
-    match instance.child.try_wait() {
-        Ok(Some(_)) => *owned = None,
-        Ok(None) if enabled && instance.last_used.elapsed() >= timeout => {
-            match instance.child.kill() {
-                Ok(()) => {
-                    let _ = instance.child.wait();
-                    debug_log("GoldenDict stopped after idle");
-                }
-                Err(e) => debug_log(format!("cannot stop idle GoldenDict: {e:#}")),
-            }
-            *owned = None;
-        }
-        Ok(None) => {}
-        Err(e) => {
-            debug_log(format!("cannot inspect owned GoldenDict: {e:#}"));
-            *owned = None;
-        }
-    }
-}
-
-#[cfg(windows)]
-fn executable_name(path: &str) -> String {
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("goldendict.exe");
-    if name.contains('.') {
-        name.to_owned()
-    } else {
-        format!("{name}.exe")
-    }
-}
-
-#[cfg(windows)]
-fn process_running(path: &str) -> anyhow::Result<bool> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-
-    let expected = executable_name(path);
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? };
-    let result = (|| {
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        unsafe { Process32FirstW(snapshot, &mut entry)? };
-        loop {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..len]).eq_ignore_ascii_case(&expected) {
-                return Ok(true);
-            }
-            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
-                return Ok(false);
-            }
-        }
-    })();
-    unsafe { CloseHandle(snapshot)? };
-    result
 }
 
 #[cfg(windows)]
@@ -1136,48 +993,6 @@ mod tests {
                 "word"
             ]
         );
-    }
-
-    #[test]
-    fn idle_child() {
-        if std::env::var_os("DT_GOLDENDICT_TEST_IDLE_CHILD").is_some() {
-            std::thread::sleep(Duration::from_secs(60));
-        }
-    }
-
-    #[test]
-    fn idle_reaping_honors_disable_and_timeout() {
-        use std::os::windows::process::CommandExt;
-
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tests::idle_child", "--nocapture"])
-            .env("DT_GOLDENDICT_TEST_IDLE_CHILD", "1")
-            .creation_flags(0x0800_0000)
-            .spawn()
-            .unwrap();
-        let mut owned = Some(OwnedGoldenDict {
-            child,
-            last_used: Instant::now() - Duration::from_secs(60),
-        });
-        reap_idle(&mut owned, false, Duration::from_secs(1));
-        assert!(owned.is_some());
-        owned.as_mut().unwrap().last_used = Instant::now();
-        reap_idle(&mut owned, true, Duration::from_secs(900));
-        assert!(owned.is_some());
-        owned.as_mut().unwrap().last_used = Instant::now() - Duration::from_secs(60);
-        reap_idle(&mut owned, true, Duration::from_secs(1));
-        assert!(owned.is_none());
-    }
-
-    #[test]
-    fn preexisting_process_is_not_owned() {
-        let path = std::env::current_exe()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        assert!(process_running(&path).unwrap());
-        search_with_notify(&path, "", false, "tests::idle_child", None);
-        assert!(GOLDENDICT.lock().unwrap().is_none());
     }
 
     #[test]

@@ -378,6 +378,123 @@ pub fn process_name(hwnd: HWND) -> Option<String> {
         .map(|s| s.to_ascii_lowercase())
 }
 
+#[derive(Clone, Copy)]
+struct ForegroundAppFacts<'a> {
+    visible: bool,
+    minimized: bool,
+    cloaked: bool,
+    own_process: bool,
+    class_name: &'a str,
+    process_name: Option<&'a str>,
+    ex_style: u32,
+}
+
+fn class_is(class_name: &str, candidates: &[&str]) -> bool {
+    candidates
+        .iter()
+        .any(|candidate| class_name.eq_ignore_ascii_case(candidate))
+}
+
+fn eligible_foreground_app(facts: ForegroundAppFacts<'_>) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    };
+
+    const EXCLUDED_CLASSES: &[&str] = &[
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Progman",
+        "WorkerW",
+        "ForegroundStaging",
+        "TaskSwitcherWnd",
+        "MultitaskingViewFrame",
+        "TaskListThumbnailWnd",
+        "NotifyIconOverflowWindow",
+        "TopLevelWindowForOverflowXaml",
+        "#32768",
+        "tooltips_class32",
+    ];
+    const CORE_WINDOW_SHELL_PROCESSES: &[&str] = &[
+        "explorer.exe",
+        "shellexperiencehost.exe",
+        "startmenuexperiencehost.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "searchui.exe",
+        "shellhost.exe",
+    ];
+
+    if !facts.visible || facts.minimized || facts.cloaked || facts.own_process {
+        return false;
+    }
+    if class_is(facts.class_name, EXCLUDED_CLASSES) {
+        return false;
+    }
+    if facts
+        .class_name
+        .eq_ignore_ascii_case("Windows.UI.Core.CoreWindow")
+        && facts
+            .process_name
+            .is_some_and(|name| class_is(name, CORE_WINDOW_SHELL_PROCESSES))
+    {
+        return false;
+    }
+    facts.ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP).0 == 0
+}
+
+/// The real foreground application window, excluding shell and transient UI.
+/// Never falls back to the window under the mouse cursor.
+pub fn foreground_app_hwnd() -> Option<HWND> {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetClassNameW, GetWindowLongW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible, GA_ROOTOWNER, GWL_EXSTYLE,
+    };
+
+    let hwnd = unsafe { GetAncestor(foreground_hwnd()?, GA_ROOTOWNER) };
+    if hwnd.0.is_null() {
+        return None;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        return None;
+    }
+    let mut class_buf = [0u16; 256];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class_buf) } as usize;
+    let class_name = String::from_utf16_lossy(&class_buf[..class_len]);
+    let process_name = class_name
+        .eq_ignore_ascii_case("Windows.UI.Core.CoreWindow")
+        .then(|| process_name(hwnd))
+        .flatten();
+    let mut cloaked = 0u32;
+    let cloaked = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+    };
+    let facts = ForegroundAppFacts {
+        visible: unsafe { IsWindowVisible(hwnd) }.as_bool(),
+        minimized: unsafe { IsIconic(hwnd) }.as_bool(),
+        cloaked,
+        own_process: pid == std::process::id(),
+        class_name: &class_name,
+        process_name: process_name.as_deref(),
+        ex_style: unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32,
+    };
+    eligible_foreground_app(facts).then_some(hwnd)
+}
+
+/// Lowercase process file name of the eligible foreground application window.
+pub fn foreground_app_process() -> Option<String> {
+    foreground_app_hwnd().and_then(process_name)
+}
+
 /// Monotonic clipboard-change counter (`GetClipboardSequenceNumber`). Unlike
 /// comparing text, this also detects a copy of the same word, so double-click
 /// search works when the selection is already in the clipboard.
@@ -593,5 +710,115 @@ mod wait_pid_tests {
             wait_pid_arg(args(&["--profile", "D:/cfg"]).into_iter()),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod foreground_app_tests {
+    use super::{eligible_foreground_app, ForegroundAppFacts};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    };
+
+    fn facts<'a>(class_name: &'a str, process_name: Option<&'a str>) -> ForegroundAppFacts<'a> {
+        ForegroundAppFacts {
+            visible: true,
+            minimized: false,
+            cloaked: false,
+            own_process: false,
+            class_name,
+            process_name,
+            ex_style: 0,
+        }
+    }
+
+    #[test]
+    fn ordinary_explorer_and_uwp_app_windows_are_eligible() {
+        assert!(eligible_foreground_app(facts(
+            "CabinetWClass",
+            Some("explorer.exe")
+        )));
+        assert!(eligible_foreground_app(facts(
+            "ApplicationFrameWindow",
+            Some("calculator.exe")
+        )));
+    }
+
+    #[test]
+    fn invisible_minimized_cloaked_and_own_windows_are_rejected() {
+        let mut window = facts("Notepad", Some("notepad.exe"));
+        window.visible = false;
+        assert!(!eligible_foreground_app(window));
+        window.visible = true;
+        window.minimized = true;
+        assert!(!eligible_foreground_app(window));
+        window.minimized = false;
+        window.cloaked = true;
+        assert!(!eligible_foreground_app(window));
+        window.cloaked = false;
+        window.own_process = true;
+        assert!(!eligible_foreground_app(window));
+    }
+
+    #[test]
+    fn shell_and_transient_classes_are_rejected() {
+        for class_name in [
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "Progman",
+            "WorkerW",
+            "ForegroundStaging",
+            "TaskSwitcherWnd",
+            "MultitaskingViewFrame",
+            "TaskListThumbnailWnd",
+            "NotifyIconOverflowWindow",
+            "TopLevelWindowForOverflowXaml",
+            "#32768",
+            "tooltips_class32",
+        ] {
+            assert!(
+                !eligible_foreground_app(facts(class_name, Some("ordinary.exe"))),
+                "accepted {class_name}"
+            );
+        }
+    }
+
+    #[test]
+    fn core_window_is_excluded_only_for_shell_processes() {
+        for process_name in [
+            "explorer.exe",
+            "ShellExperienceHost.exe",
+            "StartMenuExperienceHost.exe",
+            "SearchHost.exe",
+            "SearchApp.exe",
+            "SearchUI.exe",
+            "ShellHost.exe",
+        ] {
+            assert!(!eligible_foreground_app(facts(
+                "Windows.UI.Core.CoreWindow",
+                Some(process_name)
+            )));
+        }
+        assert!(eligible_foreground_app(facts(
+            "Windows.UI.Core.CoreWindow",
+            Some("ordinary-uwp.exe")
+        )));
+        assert!(eligible_foreground_app(facts(
+            "Windows.UI.Core.CoreWindow",
+            None
+        )));
+    }
+
+    #[test]
+    fn transient_extended_styles_are_rejected() {
+        for style in [
+            WS_EX_TOOLWINDOW,
+            WS_EX_NOACTIVATE,
+            WS_EX_NOREDIRECTIONBITMAP,
+        ] {
+            let mut window = facts("Notepad", Some("notepad.exe"));
+            window.ex_style = style.0;
+            assert!(!eligible_foreground_app(window));
+        }
     }
 }

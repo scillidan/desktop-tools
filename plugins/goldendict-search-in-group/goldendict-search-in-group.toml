@@ -8,6 +8,10 @@ executable = "goldendict"
 # true  -> use --popup-group-name (small popup window)
 # false -> use --group-name (main window)
 clipboard_hotkey_enabled = false
+# Stop only a GoldenDict instance started by this plugin after 15 minutes
+# without another query. Instances that were already running are never stopped.
+idle_exit = true
+idle_exit_secs = 900
 
 [messages]
 no_selection = "No text copied. Please select the word to query first."

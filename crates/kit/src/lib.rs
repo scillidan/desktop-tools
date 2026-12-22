@@ -15,6 +15,8 @@ pub mod layout;
 pub mod menu;
 
 #[cfg(windows)]
+pub mod goldendict;
+#[cfg(windows)]
 pub mod hotkey;
 #[cfg(windows)]
 pub mod lowkey;

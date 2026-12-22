@@ -104,6 +104,8 @@ struct FileConfig {
 struct GdSection {
     executable: Option<String>,
     clipboard_hotkey_enabled: Option<bool>,
+    idle_exit: Option<bool>,
+    idle_exit_secs: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -114,6 +116,9 @@ struct Messages {
 
 #[cfg(windows)]
 const DBL_CLICK_MS: u64 = 400; // AHK DblClickTime
+
+#[cfg(windows)]
+static GOLDENDICT: kit::goldendict::GoldenDict = kit::goldendict::GoldenDict::new();
 
 #[cfg(windows)]
 fn run() -> anyhow::Result<()> {
@@ -136,6 +141,8 @@ fn run() -> anyhow::Result<()> {
     let gd = file.goldendict.unwrap_or(GdSection {
         executable: None,
         clipboard_hotkey_enabled: None,
+        idle_exit: None,
+        idle_exit_secs: None,
     });
     let no_selection = file
         .messages
@@ -173,6 +180,10 @@ fn run() -> anyhow::Result<()> {
 
     let mut popup = gd.clipboard_hotkey_enabled.unwrap_or(false);
     let exe = config::expand_env(&gd.executable.unwrap_or_else(|| "goldendict".into()));
+    GOLDENDICT.configure(
+        gd.idle_exit.unwrap_or(true),
+        std::time::Duration::from_secs(gd.idle_exit_secs.unwrap_or(900)),
+    );
 
     if no_tray {
         use kit::ipc::{HostCommand, PluginLink};
@@ -299,12 +310,8 @@ fn search_with_notify(
         report(no_selection);
         return;
     }
-    let param = group_parameter(group, popup);
-    if let Err(e) = std::process::Command::new(exe)
-        .arg(param)
-        .arg(query)
-        .spawn()
-    {
+    let args = vec![group_parameter(group, popup), query];
+    if let Err(e) = GOLDENDICT.query(exe, &args) {
         report(&format!(
             "Cannot start GoldenDict:\n{e:#}\n\nExecutable: {exe}"
         ));
@@ -332,7 +339,16 @@ fn refresh_menu(tray: &mut kit::tray::Tray, popup: bool, hosted: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_parameter, load_groups, parse_sequence, set_popup_line, Group};
+    use super::{group_parameter, load_groups, parse_sequence, set_popup_line, FileConfig, Group};
+
+    #[test]
+    fn default_config_enables_fifteen_minute_idle_exit() {
+        let file: FileConfig = toml::from_str(include_str!("../goldendict-search-in-group.toml"))
+            .expect("default config");
+        let gd = file.goldendict.expect("goldendict section");
+        assert_eq!(gd.idle_exit, Some(true));
+        assert_eq!(gd.idle_exit_secs, Some(900));
+    }
 
     #[test]
     fn canonical_single_and_multistep_share_one_sequence_parser() {
