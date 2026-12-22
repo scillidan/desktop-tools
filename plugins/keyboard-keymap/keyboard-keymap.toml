@@ -1,8 +1,12 @@
 # Exact, case-sensitive, immediate static replacements.
+# No replacements are enabled by default. Copy examples into your user file.
 # No end character is needed; the complete trigger is removed.
+#
+# [keymap]
+# "#alpha" = "α"
+# "#Alpha" = "Α"
+# "#->" = "→"
+# ">>star" = "★"
+# ";em" = "—"
+
 [keymap]
-"#alpha" = "α"
-"#Alpha" = "Α"
-"#->" = "→"
-">>star" = "★"
-";em" = "—"

@@ -171,18 +171,7 @@ mod tests {
         let custom = parse("\"ctrl+win+alt+x\" = \"swapWindows\"").unwrap();
         assert_eq!(custom.bindings.len(), 1);
         assert_eq!(custom.bindings[0].action, RectangleAction::SwapWindows);
-        assert_eq!(
-            defaults.apps["sublime"].desktop,
-            Some(DesktopTarget::Current)
-        );
-        assert_eq!(defaults.apps["sublime"].place, None);
-        assert_eq!(
-            defaults.apps["sublime"].exe,
-            PathBuf::from("sublime_text.exe")
-        );
-        let disabled =
-            kit::config::merge_hotkey_toml(DEFAULT_CONFIG, "apps.sublime = false").unwrap();
-        assert!(parse(&disabled).unwrap().apps.is_empty());
+        assert!(defaults.apps.is_empty());
     }
 
     #[test]

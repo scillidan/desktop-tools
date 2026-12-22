@@ -1,15 +1,19 @@
-# Focus or launch applications. Bare names match any install and launch via PATH.
-# Use absolute `exe`/`command` paths to select one installation explicitly.
+# Focus or launch applications. No applications or bindings are enabled by default.
+# Copy only the examples you use into your user file, then adjust the keys/paths.
+# Bare names match any install and launch via PATH; absolute paths select one install.
+#
+# [bindings]
+# 'ctrl+`' = 'wezterm'
+# 'win+e' = 'doubleCommander'
+#
+# [wezterm]
+# exe = 'wezterm-gui.exe'
+# command = 'wezterm-gui.exe'
+# args = []
+#
+# [doubleCommander]
+# exe = 'doublecmd.exe'
+# command = 'doublecmd.exe'
+# args = []
+
 [bindings]
-'ctrl+`' = 'wezterm'
-'win+e' = 'doubleCommander'
-
-[wezterm]
-exe = 'wezterm-gui.exe'
-command = 'wezterm-gui.exe'
-args = []
-
-[doubleCommander]
-exe = 'doublecmd.exe'
-command = 'doublecmd.exe'
-args = []

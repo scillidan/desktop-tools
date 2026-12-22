@@ -94,10 +94,11 @@ mod tests {
     }
 
     #[test]
-    fn creates_static_default_config() {
+    fn creates_empty_default_config() {
         let dir = test_dir("default");
         let (_, mut engine) = load_from(dir.clone()).unwrap();
-        assert_eq!(type_text(&mut engine, "#alpha").unwrap().replacement, "α");
+        assert_eq!(type_text(&mut engine, "#alpha"), None);
+        assert_eq!(std::fs::read_to_string(dir.join(FILE_NAME)).unwrap(), "");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -109,7 +110,7 @@ mod tests {
         let (_, mut engine) = load_from(dir.clone()).unwrap();
         assert!(path.exists());
         assert!(dir.join("keyboard-keymap.legacy-shell.toml").exists());
-        assert_eq!(type_text(&mut engine, "#alpha").unwrap().replacement, "α");
+        assert_eq!(type_text(&mut engine, "#alpha"), None);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -142,14 +143,13 @@ mod tests {
     }
 
     #[test]
-    fn sparse_patch_inherits_defaults_and_false_disables_one() {
+    fn sparse_patch_loads_custom_replacements_and_false_disables_one() {
         let dir = test_dir("sparse");
         let path = dir.join(FILE_NAME);
-        std::fs::write(&path, "[keymap]\n\"#alpha\" = false\n\"#x\" = \"χ\"\n").unwrap();
+        std::fs::write(&path, "[keymap]\n\"#x\" = false\n\"#y\" = \"χ\"\n").unwrap();
         let (_, mut engine) = load_from(dir.clone()).unwrap();
-        assert_eq!(type_text(&mut engine, "#alpha"), None);
-        assert_eq!(type_text(&mut engine, "#Alpha").unwrap().replacement, "Α");
-        assert_eq!(type_text(&mut engine, "#x").unwrap().replacement, "χ");
+        assert_eq!(type_text(&mut engine, "#x"), None);
+        assert_eq!(type_text(&mut engine, "#y").unwrap().replacement, "χ");
         let _ = std::fs::remove_dir_all(dir);
     }
 

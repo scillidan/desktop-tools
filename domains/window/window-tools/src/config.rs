@@ -1284,7 +1284,7 @@ mod tests {
         let dir = test_dir("fresh-split");
         let global = dir.join(CONFIG_NAME);
         let cfg = load(&global).unwrap();
-        assert_eq!(cfg.bindings.len(), 45);
+        assert_eq!(cfg.bindings.len(), 43);
         assert!(!std::fs::read_to_string(&global)
             .unwrap()
             .contains("swapWindows"));
@@ -1320,23 +1320,6 @@ mod tests {
             b.action == Action::Scale && b.combo == Combo::from_str("ctrl+alt+win+y").unwrap()
         }));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn migration_preserves_a_removed_nested_app_toggle_binding() {
-        let default = default_module(ConfigModule::AppToggle);
-        let mut effective: toml::Value = toml::from_str(default).unwrap();
-        effective["bindings"]
-            .as_table_mut()
-            .unwrap()
-            .remove("win+e")
-            .unwrap();
-        let patch =
-            patch_with_removed_bindings(default, &toml::to_string_pretty(&effective).unwrap())
-                .unwrap();
-        let patch: toml::Value = toml::from_str(&patch).unwrap();
-        assert_eq!(patch["bindings"]["win+e"].as_bool(), Some(false));
-        assert_eq!(patch["bindings"].as_table().unwrap().len(), 1);
     }
 
     #[test]

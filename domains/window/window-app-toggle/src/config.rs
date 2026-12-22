@@ -60,14 +60,16 @@ impl Default for Config {
 struct FileConfig {
     #[serde(default)]
     bindings: BTreeMap<String, toml::Value>,
+    #[serde(default)]
     wezterm: RawApp,
-    #[serde(rename = "doubleCommander")]
+    #[serde(default, rename = "doubleCommander")]
     double_commander: RawApp,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RawApp {
+    #[serde(default)]
     exe: PathBuf,
     command: Option<PathBuf>,
     #[serde(default)]
@@ -76,6 +78,13 @@ struct RawApp {
 
 impl RawApp {
     fn parse(self) -> Result<AppConfig> {
+        if self.exe.as_os_str().is_empty() && self.command.is_none() && self.args.is_empty() {
+            return Ok(AppConfig {
+                exe: PathBuf::new(),
+                command: PathBuf::new(),
+                args: Vec::new(),
+            });
+        }
         let exe = kit::config::expand_app_path(&self.exe);
         let command = kit::config::expand_app_path(self.command.as_ref().unwrap_or(&exe));
         for path in [&exe, &command] {
@@ -126,6 +135,9 @@ fn quoted(text: impl Into<String>) -> String {
 }
 
 fn render_app(name: &str, app: &AppConfig) -> String {
+    if app.exe.as_os_str().is_empty() && app.command.as_os_str().is_empty() {
+        return String::new();
+    }
     let args = toml::Value::Array(app.args.iter().cloned().map(toml::Value::String).collect());
     format!(
         "[{name}]\nexe = {}\ncommand = {}\nargs = {args}\n",
@@ -160,22 +172,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_have_expected_bindings_and_portable_executables() {
+    fn defaults_leave_personal_apps_and_bindings_disabled() {
         let cfg = Config::default();
-        assert_eq!(cfg.bindings.len(), 2);
-        assert!(cfg
-            .bindings
-            .iter()
-            .any(|b| b.combo == "ctrl+`".parse().unwrap() && b.action == AppKind::WezTerm));
-        assert!(cfg
-            .bindings
-            .iter()
-            .any(|b| b.combo == "win+e".parse().unwrap() && b.action == AppKind::DoubleCommander));
-        assert_eq!(cfg.wezterm.exe, PathBuf::from("wezterm-gui.exe"));
-        assert_eq!(cfg.wezterm.command, cfg.wezterm.exe);
-        assert_eq!(cfg.double_commander.exe, PathBuf::from("doublecmd.exe"));
-        assert_eq!(cfg.double_commander.command, cfg.double_commander.exe);
-        assert!(cfg.wezterm.args.is_empty());
+        assert!(cfg.bindings.is_empty());
+        assert!(cfg.wezterm.exe.as_os_str().is_empty());
+        assert!(cfg.wezterm.command.as_os_str().is_empty());
+        assert!(cfg.double_commander.exe.as_os_str().is_empty());
+        assert!(cfg.double_commander.command.as_os_str().is_empty());
+        assert!(parse(&render(&cfg)).unwrap().bindings.is_empty());
         assert!(!DEFAULT_CONFIG.contains("${env:SCOOP}"));
     }
 
