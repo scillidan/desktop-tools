@@ -4,7 +4,6 @@ use crate::geometry::{
     center, inset, merge, outer_like, scale_to, to_bottom, to_left, to_right, to_top, Rect,
 };
 use anyhow::{Context, Result};
-use std::time::{Duration, Instant};
 use window_core::{target, UndoEntry, WinId, WindowHistory, WindowOps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,14 +22,6 @@ pub enum RectangleAction {
     SwapWindows,
 }
 
-#[derive(Clone, Copy)]
-struct Armed {
-    id: WinId,
-    deadline: Instant,
-}
-
-const SWAP_TIMEOUT: Duration = Duration::from_secs(15);
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Group {
     Edge,
@@ -43,13 +34,23 @@ pub struct Rectangle {
     edge_turns: [u32; 4],
     corner_turns: [u32; 4],
     gap: i32,
-    swap: Option<Armed>,
+    monitor_override: Option<usize>,
 }
 
 impl Rectangle {
-    /// Apply one deterministic preset without touching interactive cycle/swap
-    /// state or the user's undo history.
+    /// Apply one deterministic preset without touching interactive cycle state
+    /// or the user's undo history.
     pub fn place<P: WindowOps>(p: &P, gap: i32, id: WinId, action: RectangleAction) -> Result<()> {
+        Self::place_on_monitor(p, gap, id, action, None)
+    }
+
+    pub fn place_on_monitor<P: WindowOps>(
+        p: &P,
+        gap: i32,
+        id: WinId,
+        action: RectangleAction,
+        monitor: Option<usize>,
+    ) -> Result<()> {
         anyhow::ensure!(
             action != RectangleAction::SwapWindows,
             "swapWindows is not a placement preset"
@@ -57,11 +58,11 @@ impl Rectangle {
         struct NoHistory;
         impl WindowHistory for NoHistory {
             fn record(&mut self, _entry: UndoEntry) {}
-            fn record_pair(&mut self, _a: UndoEntry, _b: UndoEntry) {}
         }
 
         let mut placement = Self::default();
         placement.set_gap(gap);
+        placement.monitor_override = monitor;
         placement.apply(p, &mut NoHistory, action, Some(id))
     }
 
@@ -84,22 +85,6 @@ impl Rectangle {
         action: RectangleAction,
         forced: Option<WinId>,
     ) -> Result<()> {
-        self.apply_at(p, history, action, forced, Instant::now())
-    }
-
-    fn apply_at<P: WindowOps>(
-        &mut self,
-        p: &P,
-        history: &mut dyn WindowHistory,
-        action: RectangleAction,
-        forced: Option<WinId>,
-        now: Instant,
-    ) -> Result<()> {
-        if action != RectangleAction::SwapWindows {
-            self.cancel_swap();
-        } else {
-            self.tick_at(now);
-        }
         match action {
             RectangleAction::MoveToLeft => self.cycle(p, history, Group::Edge, 0, forced),
             RectangleAction::MoveToRight => self.cycle(p, history, Group::Edge, 1, forced),
@@ -124,25 +109,7 @@ impl Rectangle {
                 self.resize(p, history, t, center, -1)?;
                 Ok(())
             }
-            RectangleAction::SwapWindows => self.swap(p, history, forced, now),
-        }
-    }
-
-    pub fn swap_armed(&self) -> bool {
-        self.swap.is_some()
-    }
-
-    pub fn cancel_swap(&mut self) {
-        self.swap = None;
-    }
-
-    pub fn tick_swap(&mut self) {
-        self.tick_at(Instant::now());
-    }
-
-    fn tick_at(&mut self, now: Instant) {
-        if self.swap.is_some_and(|armed| armed.deadline <= now) {
-            self.cancel_swap();
+            RectangleAction::SwapWindows => self.swap(p),
         }
     }
 
@@ -150,46 +117,15 @@ impl Rectangle {
         p.is_zonable(id) && !p.is_maximized(id)
     }
 
-    fn swap<P: WindowOps>(
-        &mut self,
-        p: &P,
-        history: &mut dyn WindowHistory,
-        forced: Option<WinId>,
-        now: Instant,
-    ) -> Result<()> {
-        let Some(armed) = self.swap else {
-            let id = target(p, forced)?;
-            anyhow::ensure!(
-                Self::eligible(p, id),
-                "swap requires a normal visible window"
-            );
-            self.last_cycle = None;
-            self.swap = Some(Armed {
-                id,
-                deadline: now + SWAP_TIMEOUT,
-            });
-            return Ok(());
-        };
-
-        let result = (|| {
-            let b = p.foreground().context("no foreground window for swap")?;
-            if b == armed.id {
-                return Ok(());
-            }
-            self.commit_swap(p, history, armed.id, b)
-        })();
-        self.cancel_swap();
+    fn swap<P: WindowOps>(&mut self, p: &P) -> Result<()> {
+        let (a, b) = p
+            .recent_active()
+            .context("swap requires two recently focused windows")?;
         self.last_cycle = None;
-        result
+        self.commit_swap(p, a, b)
     }
 
-    fn commit_swap<P: WindowOps>(
-        &self,
-        p: &P,
-        history: &mut dyn WindowHistory,
-        a: WinId,
-        b: WinId,
-    ) -> Result<()> {
+    fn commit_swap<P: WindowOps>(&self, p: &P, a: WinId, b: WinId) -> Result<()> {
         anyhow::ensure!(
             Self::eligible(p, a) && Self::eligible(p, b),
             "swap cancelled: both windows must be visible, normal and zonable"
@@ -203,32 +139,13 @@ impl Rectangle {
         let a_new = outer_like(b_frame, a_rect, a_frame);
         let b_new = outer_like(a_frame, b_rect, b_frame);
 
-        let mut moved = false;
         if a_new != a_rect {
             p.move_window(a, a_new)?;
-            moved = true;
         }
-        let b_result = if b_new != b_rect {
-            p.move_window(b, b_new)
-        } else {
-            Ok(())
-        };
-        moved |= b_result.is_ok() && b_new != b_rect;
-        if moved {
-            history.record_pair(
-                UndoEntry {
-                    id: a,
-                    prev: Some(a_rect),
-                    minimized: false,
-                },
-                UndoEntry {
-                    id: b,
-                    prev: Some(b_rect),
-                    minimized: false,
-                },
-            );
+        if b_new != b_rect {
+            p.move_window(b, b_new)?;
         }
-        b_result
+        Ok(())
     }
 
     /// Half -> two thirds -> one third cycle, RectangleWin semantics.
@@ -288,7 +205,8 @@ impl Rectangle {
         let rect = p.window_rect(hwnd).context("cannot query window rect")?;
         let mons = p.monitors();
         anyhow::ensure!(!mons.is_empty(), "no monitors");
-        let cur = p.monitor_index(hwnd);
+        let window_monitor = p.monitor_index(hwnd);
+        let cur = self.monitor_override.unwrap_or(window_monitor);
         let idx = if monitor_diff != 0 {
             (cur as i32 + monitor_diff).rem_euclid(mons.len() as i32) as usize
         } else {
@@ -300,8 +218,8 @@ impl Rectangle {
         let r_extra = rect.r - frame.r;
         let t_extra = frame.t - rect.t;
         let b_extra = rect.b - frame.b;
-        let frame = if monitor_diff != 0 {
-            scale_to(frame, inset(mons[cur].work, self.gap), work)
+        let frame = if monitor_diff != 0 || self.monitor_override.is_some() {
+            scale_to(frame, inset(mons[window_monitor].work, self.gap), work)
         } else {
             frame
         };
@@ -341,6 +259,7 @@ mod tests {
 
     struct Mock {
         foreground: Cell<WinId>,
+        recent: Cell<Option<(WinId, WinId)>>,
         windows: RefCell<BTreeMap<WinId, TestWindow>>,
     }
 
@@ -348,6 +267,7 @@ mod tests {
         fn new(windows: [(WinId, TestWindow); 2]) -> Self {
             Self {
                 foreground: Cell::new(windows[0].0),
+                recent: Cell::new(None),
                 windows: RefCell::new(windows.into_iter().collect()),
             }
         }
@@ -362,6 +282,10 @@ mod tests {
             Some(self.foreground.get())
         }
 
+        fn recent_active(&self) -> Option<(WinId, WinId)> {
+            self.recent.get()
+        }
+
         fn is_zonable(&self, id: WinId) -> bool {
             self.windows.borrow().get(&id).is_some_and(|w| w.zonable)
         }
@@ -369,14 +293,24 @@ mod tests {
 
     impl WindowOps for Mock {
         fn monitors(&self) -> Vec<Monitor> {
-            vec![Monitor {
-                work: Rect {
-                    l: -2000,
-                    t: -1000,
-                    r: 4000,
-                    b: 3000,
+            vec![
+                Monitor {
+                    work: Rect {
+                        l: -2000,
+                        t: -1000,
+                        r: 4000,
+                        b: 3000,
+                    },
                 },
-            }]
+                Monitor {
+                    work: Rect {
+                        l: 4000,
+                        t: 0,
+                        r: 6000,
+                        b: 2000,
+                    },
+                },
+            ]
         }
         fn monitor_index(&self, _id: WinId) -> usize {
             0
@@ -444,9 +378,6 @@ mod tests {
         fn record(&mut self, entry: UndoEntry) {
             self.0.push(vec![entry]);
         }
-        fn record_pair(&mut self, a: UndoEntry, b: UndoEntry) {
-            self.0.push(vec![a, b]);
-        }
     }
 
     fn window(outer: Rect, visible: Rect) -> TestWindow {
@@ -459,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn swap_uses_visible_slots_and_records_one_pair() {
+    fn swap_uses_recent_windows_and_repeats_back_without_undo() {
         let a_outer = Rect {
             l: 0,
             t: 0,
@@ -490,18 +421,12 @@ mod tests {
         ]);
         let mut rectangle = Rectangle::default();
         let mut history = TestHistory::default();
+        p.recent.set(Some((1, 2)));
 
         rectangle
             .apply(&p, &mut history, RectangleAction::SwapWindows, None)
             .unwrap();
-        assert!(rectangle.swap_armed());
-        assert!(history.0.is_empty());
-        p.foreground.set(2);
-        rectangle
-            .apply(&p, &mut history, RectangleAction::SwapWindows, None)
-            .unwrap();
 
-        assert!(!rectangle.swap_armed());
         assert_eq!(
             p.outer(1),
             Rect {
@@ -522,14 +447,20 @@ mod tests {
             }
         );
         assert_eq!(p.windows.borrow()[&2].visible, a_visible);
-        assert_eq!(history.0.len(), 1);
-        assert_eq!(history.0[0].len(), 2);
-        assert_eq!(history.0[0][0].prev, Some(a_outer));
-        assert_eq!(history.0[0][1].prev, Some(b_outer));
+        assert!(history.0.is_empty());
+
+        rectangle
+            .apply(&p, &mut history, RectangleAction::SwapWindows, None)
+            .unwrap();
+        assert_eq!(p.outer(1), a_outer);
+        assert_eq!(p.outer(2), b_outer);
+        assert_eq!(p.windows.borrow()[&1].visible, a_visible);
+        assert_eq!(p.windows.borrow()[&2].visible, b_visible);
+        assert!(history.0.is_empty());
     }
 
     #[test]
-    fn same_window_cancels_without_geometry_or_history() {
+    fn swap_requires_two_recent_windows() {
         let r = Rect {
             l: 0,
             t: 0,
@@ -545,52 +476,15 @@ mod tests {
         let p = Mock::new([(1, window(r, r)), (2, window(other, other))]);
         let mut rectangle = Rectangle::default();
         let mut history = TestHistory::default();
-        rectangle
+        assert!(rectangle
             .apply(&p, &mut history, RectangleAction::SwapWindows, None)
-            .unwrap();
-        rectangle
-            .apply(&p, &mut history, RectangleAction::SwapWindows, None)
-            .unwrap();
-        assert!(!rectangle.swap_armed());
+            .is_err());
         assert_eq!(p.outer(1), r);
         assert!(history.0.is_empty());
     }
 
     #[test]
-    fn timeout_and_other_rectangle_actions_cancel_armed_state() {
-        let r = Rect {
-            l: 0,
-            t: 0,
-            r: 400,
-            b: 300,
-        };
-        let other = Rect {
-            l: 500,
-            t: 100,
-            r: 900,
-            b: 400,
-        };
-        let p = Mock::new([(1, window(r, r)), (2, window(other, other))]);
-        let mut rectangle = Rectangle::default();
-        let mut history = TestHistory::default();
-        let now = Instant::now();
-        rectangle
-            .apply_at(&p, &mut history, RectangleAction::SwapWindows, None, now)
-            .unwrap();
-        rectangle.tick_at(now + SWAP_TIMEOUT);
-        assert!(!rectangle.swap_armed());
-
-        rectangle
-            .apply_at(&p, &mut history, RectangleAction::SwapWindows, None, now)
-            .unwrap();
-        rectangle
-            .apply_at(&p, &mut history, RectangleAction::MoveToCenter, None, now)
-            .unwrap();
-        assert!(!rectangle.swap_armed());
-    }
-
-    #[test]
-    fn invalid_second_window_cancels_before_any_move() {
+    fn invalid_recent_window_fails_before_any_move() {
         let r = Rect {
             l: 0,
             t: 0,
@@ -608,14 +502,10 @@ mod tests {
         let p = Mock::new([(1, window(r, r)), (2, maximized)]);
         let mut rectangle = Rectangle::default();
         let mut history = TestHistory::default();
-        rectangle
-            .apply(&p, &mut history, RectangleAction::SwapWindows, None)
-            .unwrap();
-        p.foreground.set(2);
+        p.recent.set(Some((1, 2)));
         assert!(rectangle
             .apply(&p, &mut history, RectangleAction::SwapWindows, None)
             .is_err());
-        assert!(!rectangle.swap_armed());
         assert_eq!(p.outer(1), r);
         assert_eq!(p.outer(2), other);
         assert!(history.0.is_empty());
@@ -645,5 +535,29 @@ mod tests {
             .unwrap();
         assert_eq!(p.outer(2), placed);
         assert_eq!(history.0.len(), 1);
+    }
+
+    #[test]
+    fn automatic_placement_uses_the_requested_monitor() {
+        let original = Rect {
+            l: 100,
+            t: 100,
+            r: 900,
+            b: 700,
+        };
+        let p = Mock::new([
+            (1, window(original, original)),
+            (2, window(original, original)),
+        ]);
+        Rectangle::place_on_monitor(&p, 0, 1, RectangleAction::MoveToLeft, Some(1)).unwrap();
+        assert_eq!(
+            p.outer(1),
+            Rect {
+                l: 4000,
+                t: 0,
+                r: 5000,
+                b: 2000,
+            }
+        );
     }
 }

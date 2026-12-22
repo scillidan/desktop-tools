@@ -133,6 +133,11 @@ pub trait WindowQuery {
         None
     }
 
+    /// Current and previous eligible foreground windows, most recent first.
+    fn recent_active(&self) -> Option<(WinId, WinId)> {
+        None
+    }
+
     fn is_zonable(&self, id: WinId) -> bool;
 }
 
@@ -231,7 +236,6 @@ pub struct UndoEntry {
 
 pub trait WindowHistory {
     fn record(&mut self, entry: UndoEntry);
-    fn record_pair(&mut self, a: UndoEntry, b: UndoEntry);
 }
 
 /// Rectangle/vdesk target selection; switcher intentionally has its own fallback.

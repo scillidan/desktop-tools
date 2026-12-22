@@ -26,9 +26,16 @@ pub trait Platform {
     fn monitors(&self) -> Vec<Monitor>;
     /// Index into `monitors()` for the monitor nearest `id`.
     fn monitor_index(&self, id: WinId) -> usize;
+    /// Monitor containing the pointer when an automatic placement is requested.
+    fn current_monitor_index(&self) -> Option<usize> {
+        None
+    }
     fn foreground(&self) -> Option<WinId>;
     /// Last zonable foreground window remembered by a poll thread (Windows).
     fn last_active(&self) -> Option<WinId> {
+        None
+    }
+    fn recent_active(&self) -> Option<(WinId, WinId)> {
         None
     }
     fn is_zonable(&self, id: WinId) -> bool;
@@ -82,9 +89,7 @@ pub trait Platform {
         anyhow::bail!("safe application restart is not supported on this platform")
     }
     fn launch_app(&self, app: &window_app_toggle::config::AppConfig) -> Result<()> {
-        std::process::Command::new(&app.command)
-            .args(&app.args)
-            .spawn()
+        kit::win::spawn_external(std::process::Command::new(&app.command).args(&app.args))
             .with_context(|| format!("cannot launch {}", app.command.display()))?;
         Ok(())
     }
@@ -149,6 +154,9 @@ impl<P: Platform> WindowQuery for WindowBackend<'_, P> {
     }
     fn last_active(&self) -> Option<WinId> {
         self.0.last_active()
+    }
+    fn recent_active(&self) -> Option<(WinId, WinId)> {
+        self.0.recent_active()
     }
     fn is_zonable(&self, id: WinId) -> bool {
         self.0.is_zonable(id)
@@ -387,21 +395,15 @@ impl<P: Platform> App<P> {
             None => {}
         }
         if let Some(action) = place {
-            Rectangle::place(&WindowBackend(&self.p), self.rectangle.gap(), id, action)?;
+            Rectangle::place_on_monitor(
+                &WindowBackend(&self.p),
+                self.rectangle.gap(),
+                id,
+                action,
+                self.p.current_monitor_index(),
+            )?;
         }
         Ok(())
-    }
-
-    pub fn swap_armed(&self) -> bool {
-        self.rectangle.swap_armed()
-    }
-
-    pub fn cancel_swap(&mut self) {
-        self.rectangle.cancel_swap();
-    }
-
-    pub fn tick_swap(&mut self) {
-        self.rectangle.tick_swap();
     }
 
     pub fn apply(&mut self, action: Action) -> Result<()> {
@@ -495,14 +497,10 @@ impl<P: Platform> App<P> {
                 )
             }
             Action::Undo => {
-                self.rectangle.cancel_swap();
                 self.rectangle.reset_cycle();
                 self.history.undo(&WindowBackend(&self.p))
             }
-            Action::Quit => {
-                self.rectangle.cancel_swap();
-                Ok(())
-            }
+            Action::Quit => Ok(()),
             Action::Suppress => Ok(()),
             Action::FileDialog => self.p.file_dialog(),
             Action::SwitchToDesktop(n) => self.p.switch_desktop(n),
@@ -1083,7 +1081,7 @@ mod tests {
     }
 
     #[test]
-    fn swap_has_one_composite_undo_and_does_not_change_focus() {
+    fn swap_uses_recent_windows_without_focus_or_undo_changes() {
         use std::cell::{Cell, RefCell};
         use std::collections::BTreeMap;
 
@@ -1101,6 +1099,9 @@ mod tests {
             }
             fn foreground(&self) -> Option<WinId> {
                 Some(self.foreground.get())
+            }
+            fn recent_active(&self) -> Option<(WinId, WinId)> {
+                Some((1, 2))
             }
             fn is_zonable(&self, id: WinId) -> bool {
                 self.rects.borrow().contains_key(&id)
@@ -1159,16 +1160,14 @@ mod tests {
         };
         let mut app = App::new(p);
         app.apply(Action::SwapWindows).unwrap();
-        app.p.foreground.set(2);
-        app.apply(Action::SwapWindows).unwrap();
         assert_eq!(app.p.window_rect(1), Some(b));
         assert_eq!(app.p.window_rect(2), Some(a));
-        assert_eq!(app.p.foreground(), Some(2));
+        assert_eq!(app.p.foreground(), Some(1));
+        assert!(app.apply(Action::Undo).is_err());
 
-        app.apply(Action::Undo).unwrap();
+        app.apply(Action::SwapWindows).unwrap();
         assert_eq!(app.p.window_rect(1), Some(a));
         assert_eq!(app.p.window_rect(2), Some(b));
-        assert!(app.apply(Action::Undo).is_err());
-        assert_eq!(app.p.foreground(), Some(2));
+        assert_eq!(app.p.foreground(), Some(1));
     }
 }

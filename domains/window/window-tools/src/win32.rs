@@ -35,8 +35,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::{CreateMutexW, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
@@ -46,7 +46,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, SendInput, UnregisterHotKey, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD,
     KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
-    MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_SHIFT,
+    MOD_WIN, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, DispatchMessageW,
@@ -507,39 +507,6 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "creates and focuses real windows on the desktop"]
-    fn swap_real_windows_and_composite_undo() {
-        let a = test_window();
-        let b = test_window();
-        unsafe {
-            SetWindowPos(a, None, 80, 80, 400, 300, SWP_NOACTIVATE).unwrap();
-            SetWindowPos(b, None, 900, 400, 600, 250, SWP_NOACTIVATE).unwrap();
-        }
-        let mut app = App::new(init());
-        let (a_id, b_id) = (id_of(a), id_of(b));
-        let (a_frame, b_frame) = (
-            app.p.visible_frame(a_id).unwrap(),
-            app.p.visible_frame(b_id).unwrap(),
-        );
-        app.p.focus(a_id).unwrap();
-        app.apply(Action::SwapWindows).unwrap();
-        assert!(app.swap_armed());
-        app.p.focus(b_id).unwrap();
-        app.apply(Action::SwapWindows).unwrap();
-        assert_eq!(app.p.visible_frame(a_id), Some(b_frame));
-        assert_eq!(app.p.visible_frame(b_id), Some(a_frame));
-        assert_eq!(app.p.foreground(), Some(b_id));
-
-        app.apply(Action::Undo).unwrap();
-        assert_eq!(app.p.visible_frame(a_id), Some(a_frame));
-        assert_eq!(app.p.visible_frame(b_id), Some(b_frame));
-        unsafe {
-            let _ = DestroyWindow(a);
-            let _ = DestroyWindow(b);
-        }
-    }
-
     /// The daemon matches WM_TIMER by the id SetTimer RETURNS: with a NULL
     /// window the requested TIMER_BOTTOM id is ignored and Windows generates
     /// its own. Matching on the constant instead meant the re-assert tick
@@ -603,30 +570,40 @@ pub(crate) fn enum_monitors() -> Vec<MonitorRow> {
     v
 }
 
-/// Poll thread state shared with the platform: last zonable foreground HWND.
+/// Poll thread state shared with the platform: two recent foreground HWNDs.
 #[derive(Clone)]
 pub struct LastActive {
-    inner: Arc<AtomicU64>,
+    inner: Arc<[AtomicU64; 2]>,
 }
 
 impl LastActive {
     fn new() -> Self {
         let la = LastActive {
-            inner: Arc::new(AtomicU64::new(0)),
+            inner: Arc::new([AtomicU64::new(0), AtomicU64::new(0)]),
         };
         let inner = la.inner.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_millis(200));
             let hwnd = unsafe { GetForegroundWindow() };
             if zonable(hwnd) {
-                inner.store(id_of(hwnd), Ordering::SeqCst);
+                let id = id_of(hwnd);
+                let current = inner[0].load(Ordering::SeqCst);
+                if id != current {
+                    inner[1].store(current, Ordering::SeqCst);
+                    inner[0].store(id, Ordering::SeqCst);
+                }
             }
         });
         la
     }
     fn get(&self) -> Option<WinId> {
-        let id = self.inner.load(Ordering::SeqCst);
+        let id = self.inner[0].load(Ordering::SeqCst);
         (id != 0).then_some(id)
+    }
+    fn recent(&self) -> Option<(WinId, WinId)> {
+        let current = self.get()?;
+        let previous = self.inner[1].load(Ordering::SeqCst);
+        (previous != 0 && previous != current).then_some((current, previous))
     }
 }
 
@@ -786,6 +763,14 @@ impl Platform for Win32 {
         rows.iter().position(|r| r.handle == cur).unwrap_or(0)
     }
 
+    fn current_monitor_index(&self) -> Option<usize> {
+        let rows = enum_monitors();
+        let mut point = POINT::default();
+        unsafe { GetCursorPos(&mut point).ok()? };
+        let monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST) };
+        rows.iter().position(|row| row.handle == monitor)
+    }
+
     fn foreground(&self) -> Option<WinId> {
         let hwnd = unsafe { GetForegroundWindow() };
         (!hwnd.0.is_null()).then(|| id_of(hwnd))
@@ -793,6 +778,10 @@ impl Platform for Win32 {
 
     fn last_active(&self) -> Option<WinId> {
         self.last_active.get()
+    }
+
+    fn recent_active(&self) -> Option<(WinId, WinId)> {
+        self.last_active.recent()
     }
 
     fn is_zonable(&self, id: WinId) -> bool {
@@ -1196,7 +1185,6 @@ fn unregister_hotkeys(p: &mut Win32) {
     }
 }
 
-const SWAP_ESC_ID: i32 = 0x7FFF;
 const TIMER_RELOAD: usize = 1;
 const TIMER_DIALOGS: usize = 2;
 const TIMER_BOTTOM: usize = 3;
@@ -1230,46 +1218,9 @@ fn status_text(total: usize, failed: &[String], suspended: bool) -> String {
     s
 }
 
-fn sync_swap(
-    app: &mut App<Win32>,
-    cfg: &Config,
-    tray: &mut DaemonTray,
-    suspended: bool,
-    esc_registered: &mut bool,
-) {
-    if app.swap_armed() && !*esc_registered {
-        let registered =
-            unsafe { RegisterHotKey(None, SWAP_ESC_ID, MOD_NOREPEAT, VK_ESCAPE.0 as u32) }.is_ok();
-        if registered {
-            *esc_registered = true;
-            tray.set_status("window-tools — select another window to swap; Esc cancels (15s)");
-        } else {
-            app.cancel_swap();
-            tray.set_status("window-tools — swap cancelled: Esc hotkey is unavailable");
-        }
-    } else if !app.swap_armed() && *esc_registered {
-        unsafe {
-            let _ = UnregisterHotKey(None, SWAP_ESC_ID);
-        }
-        *esc_registered = false;
-        tray.set_status(&status_text(cfg.bindings.len(), &[], suspended));
-    }
-}
-
-fn cancel_swap(app: &mut App<Win32>, esc_registered: &mut bool) {
-    app.cancel_swap();
-    if *esc_registered {
-        unsafe {
-            let _ = UnregisterHotKey(None, SWAP_ESC_ID);
-        }
-        *esc_registered = false;
-    }
-}
-
 /// Run one binding's action. `hid` is the RegisterHotKey id for WM_HOTKEY
 /// deliveries (needed to re-arm the pass-through combo); hook deliveries
 /// pass `None`. Returns true when the daemon should quit.
-#[allow(clippy::too_many_arguments)]
 fn handle_action(
     app: &mut App<Win32>,
     cfg: &Config,
@@ -1277,8 +1228,6 @@ fn handle_action(
     presets_path: &Path,
     idx: usize,
     hid: Option<i32>,
-    suspended: bool,
-    esc_registered: &mut bool,
 ) -> bool {
     let action = cfg.bindings[idx].action;
     if action == Action::Quit {
@@ -1309,7 +1258,6 @@ fn handle_action(
         }
     } else {
         let result = app.apply(action);
-        sync_swap(app, cfg, tray, suspended, esc_registered);
         if let Err(e) = result {
             eprintln!("warn: {action:?}: {e:#}");
             // Release is GUI subsystem, so stderr is invisible when the daemon
@@ -1487,7 +1435,6 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
     let timer = unsafe { SetTimer(None, TIMER_RELOAD, 1000, None) };
     let dialog_timer = unsafe { SetTimer(None, TIMER_DIALOGS, 250, None) };
     let mut bottom_timer = reset_bottom_timer(0, cfg.settings.bottom_reassert_ms);
-    let mut swap_esc = false;
 
     loop {
         let mut msg = MSG::default();
@@ -1498,20 +1445,8 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
         match msg.message {
             WM_HOTKEY => {
                 let id = msg.wParam.0 as i32;
-                if id == SWAP_ESC_ID {
-                    app.cancel_swap();
-                    sync_swap(&mut app, &cfg, &mut tray, suspended, &mut swap_esc);
-                } else if let Some(&(_, idx)) = app.p.hotkeys.iter().find(|(hid, _)| *hid == id) {
-                    if handle_action(
-                        &mut app,
-                        &cfg,
-                        &mut tray,
-                        &presets_path,
-                        idx,
-                        Some(id),
-                        suspended,
-                        &mut swap_esc,
-                    ) {
+                if let Some(&(_, idx)) = app.p.hotkeys.iter().find(|(hid, _)| *hid == id) {
+                    if handle_action(&mut app, &cfg, &mut tray, &presets_path, idx, Some(id)) {
                         return Ok(());
                     }
                 }
@@ -1519,23 +1454,12 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
             crate::kbdhook::WM_KBDHOOK => {
                 let idx = msg.wParam.0;
                 if idx < cfg.bindings.len()
-                    && handle_action(
-                        &mut app,
-                        &cfg,
-                        &mut tray,
-                        &presets_path,
-                        idx,
-                        None,
-                        suspended,
-                        &mut swap_esc,
-                    )
+                    && handle_action(&mut app, &cfg, &mut tray, &presets_path, idx, None)
                 {
                     return Ok(());
                 }
             }
             WM_TIMER if msg.wParam.0 == timer => {
-                app.tick_swap();
-                sync_swap(&mut app, &cfg, &mut tray, suspended, &mut swap_esc);
                 // A reload often finishes in a few ms, so hold its icon for at
                 // least 1 s. The 1 s timer makes the hold 1-2 s in practice.
                 if flash.is_some_and(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -1556,7 +1480,6 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
                         suspended,
                         &cfg_path,
                         &mut bottom_timer,
-                        &mut swap_esc,
                     );
                     flash = Some(Instant::now());
                 }
@@ -1593,7 +1516,6 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
                         suspended,
                         &cfg_path,
                         &mut bottom_timer,
-                        &mut swap_esc,
                     );
                     flash = Some(Instant::now());
                     // Avoid re-running the same reload on the next timer tick.
@@ -1633,14 +1555,12 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
                 }
                 Cmd::Undo => {
                     let result = app.apply(Action::Undo);
-                    sync_swap(&mut app, &cfg, &mut tray, suspended, &mut swap_esc);
                     if let Err(e) = result {
                         eprintln!("warn: undo: {e:#}");
                         tray.set_status(&format!("window-tools — {e:#}"));
                     }
                 }
                 Cmd::ToggleSuspend => {
-                    cancel_swap(&mut app, &mut swap_esc);
                     flash = None;
                     if suspended {
                         let failed = register_hotkeys(&mut app.p, &cfg.bindings);
@@ -1672,7 +1592,6 @@ pub fn run_daemon(cfg_path: PathBuf, mut cfg: Config, hosted: bool) -> Result<()
                     }
                 }
                 Cmd::Quit => {
-                    cancel_swap(&mut app, &mut swap_esc);
                     if let Err(e) = app.p.unpin_all() {
                         eprintln!("warn: clear pins during shutdown: {e:#}");
                     }
@@ -1692,9 +1611,7 @@ fn reload(
     suspended: bool,
     path: &Path,
     bottom_timer: &mut usize,
-    esc_registered: &mut bool,
 ) {
-    cancel_swap(app, esc_registered);
     let mut new = match config::reload(path) {
         Ok(c) => c,
         Err(e) => {
