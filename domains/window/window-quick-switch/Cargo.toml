@@ -8,4 +8,4 @@ license.workspace = true
 anyhow.workspace = true
 kit = { path = "../../../crates/kit" }
 window-core = { path = "../window-core" }
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_System_Com_Marshal"] }

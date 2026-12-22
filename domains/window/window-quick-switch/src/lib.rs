@@ -365,8 +365,8 @@ fn url_to_path(url: &str) -> Result<PathBuf> {
 }
 
 /// Navigate the dialog like QuickSwitch: focus its File name box, set and
-/// verify the folder, send Enter directly to that control, then restore the
-/// original suggested name.
+/// verify the folder, post Enter through the dialog's message loop, then
+/// restore the original suggested name.
 fn fill_dialog(dialog: HWND, folder: &Path) -> Result<()> {
     unsafe {
         wait_modifiers_released();
@@ -388,10 +388,15 @@ fn fill_dialog(dialog: HWND, folder: &Path) -> Result<()> {
             focus_control(dialog, edit);
             set_control_text(edit, &target).context("cannot set the folder path")?;
             if control_text(edit).context("cannot verify the folder path")? == target {
-                control_enter(edit).context("cannot press Enter in the dialog")?;
+                let navigation = control_enter(dialog, edit, &target)
+                    .context("cannot press Enter in the dialog");
                 std::thread::sleep(Duration::from_millis(50));
                 focus_control(dialog, edit);
                 set_control_text(edit, &old).context("cannot restore the original file name")?;
+                if control_text(edit).context("cannot verify the original file name")? != old {
+                    bail!("the dialog changed the restored file name");
+                }
+                navigation?;
                 return Ok(());
             }
         }
@@ -458,15 +463,44 @@ fn set_control_text(hwnd: HWND, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn control_enter(edit: HWND) -> Result<()> {
-    use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KEYUP};
+fn control_enter(dialog: HWND, edit: HWND, expected_text: &str) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW, GUITHREADINFO, WM_KEYDOWN,
+        WM_KEYUP,
+    };
     unsafe {
-        send_message(edit, WM_KEYDOWN, WPARAM(VK_RETURN.0 as usize), LPARAM(1))?;
-        send_message(
-            edit,
+        if !expected_text.ends_with('\\') || !Path::new(expected_text).is_dir() {
+            bail!("refusing to accept anything but an existing folder path");
+        }
+        if control_text(edit)? != expected_text {
+            bail!("the file name box changed before Enter");
+        }
+        if GetForegroundWindow() != dialog {
+            bail!("the dialog lost foreground before Enter");
+        }
+        let thread = GetWindowThreadProcessId(dialog, None);
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        GetGUIThreadInfo(thread, &mut info).context("cannot inspect the dialog keyboard focus")?;
+        if info.hwndFocus != edit {
+            bail!("the file name box lost focus before Enter");
+        }
+
+        // Posted keys go through the dialog thread's IsDialogMessage loop;
+        // SendMessage would deliver them straight to Edit and only flash it.
+        PostMessageW(
+            Some(edit),
+            WM_KEYDOWN,
+            WPARAM(VK_RETURN.0 as usize),
+            LPARAM(0x001C_0001),
+        )?;
+        PostMessageW(
+            Some(edit),
             WM_KEYUP,
             WPARAM(VK_RETURN.0 as usize),
-            LPARAM(0xC000_0001),
+            LPARAM(0xC01C_0001),
         )?;
     }
     Ok(())
@@ -666,5 +700,125 @@ mod tests {
             folder.expect("read the folder"),
             PathBuf::from(r"C:\Windows")
         );
+    }
+
+    #[test]
+    #[ignore = "opens and cancels a real Save As dialog on the interactive desktop"]
+    fn save_as_navigates_and_restores_suggested_name() {
+        use windows::Win32::System::Com::Marshal::CoMarshalInterThreadInterfaceInStream;
+        use windows::Win32::System::Com::StructuredStorage::CoGetInterfaceAndReleaseStream;
+        use windows::Win32::System::Com::{CoTaskMemFree, IStream};
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::Shell::{
+            FileSaveDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+            SIGDN_FILESYSPATH,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_COMMAND,
+        };
+
+        unsafe extern "system" fn find_dialog(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            if pid == unsafe { GetCurrentProcessId() }
+                && class_name(hwnd) == "#32770"
+                && is_file_dialog(hwnd)
+            {
+                unsafe { *(lparam.0 as *mut Option<HWND>) = Some(hwnd) };
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+
+        let original = "quick-switch-original-do-not-save.txt";
+        let worker_original = original.to_owned();
+        let (stream_tx, stream_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || -> Result<()> {
+            unsafe {
+                com_init()?;
+                let native: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_ALL)?;
+                let initial_dir: Vec<u16> = r"C:\".encode_utf16().chain([0]).collect();
+                let initial: IShellItem =
+                    SHCreateItemFromParsingName(PCWSTR(initial_dir.as_ptr()), None)?;
+                native.SetFolder(&initial)?;
+                let name: Vec<u16> = worker_original.encode_utf16().chain([0]).collect();
+                native.SetFileName(PCWSTR(name.as_ptr()))?;
+                let stream = CoMarshalInterThreadInterfaceInStream(&IFileSaveDialog::IID, &native)?;
+                // The marshal stream is explicitly a one-shot cross-thread
+                // handoff; windows-rs raw interface pointers are not Send.
+                stream_tx
+                    .send(stream.into_raw() as isize)
+                    .expect("send the dialog COM stream");
+                if native.Show(None).is_ok() {
+                    bail!("the test dialog was accepted instead of cancelled");
+                }
+                Ok(())
+            }
+        });
+
+        unsafe { com_init().unwrap() };
+        let raw_stream = stream_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("receive the dialog COM stream");
+        let stream = unsafe { IStream::from_raw(raw_stream as *mut core::ffi::c_void) };
+        let native: IFileSaveDialog = unsafe { CoGetInterfaceAndReleaseStream(&stream).unwrap() };
+        // CoGetInterfaceAndReleaseStream already released the marshal stream.
+        std::mem::forget(stream);
+        let native_folder = || -> Result<PathBuf> {
+            let folder = unsafe { native.GetFolder()? };
+            let path = unsafe { folder.GetDisplayName(SIGDN_FILESYSPATH)? };
+            let text = unsafe { path.to_string()? };
+            unsafe { CoTaskMemFree(Some(path.0 as *const core::ffi::c_void)) };
+            Ok(PathBuf::from(text))
+        };
+
+        let mut dialog = None;
+        for _ in 0..100 {
+            unsafe {
+                let _ = EnumWindows(Some(find_dialog), LPARAM(&mut dialog as *mut _ as isize));
+            }
+            if dialog.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let dialog = dialog.expect("the Save As dialog did not appear");
+        let target = PathBuf::from(r"C:\Windows");
+        let result = (|| {
+            let raw_edit = capture_dialog_controls(dialog)
+                .filename_edit
+                .context("the Save As dialog has no file name box")?;
+            let edit = HWND(raw_edit as *mut core::ffi::c_void);
+            if control_text(edit)? != original {
+                bail!("the Save As dialog did not show its suggested name");
+            }
+            fill_dialog(dialog, &target)?;
+            if control_text(edit)? != original {
+                bail!("the suggested name was not restored");
+            }
+            let mut current = native_folder()?;
+            for _ in 0..40 {
+                if current == target {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                current = native_folder()?;
+            }
+            if current != target {
+                bail!("the live Save As dialog is in `{}`", current.display());
+            }
+            Ok(())
+        })();
+        let _ = unsafe {
+            PostMessageW(
+                Some(dialog),
+                WM_COMMAND,
+                WPARAM(2), // IDCANCEL
+                LPARAM(0),
+            )
+        };
+        let native_result = worker.join().expect("the Save As dialog worker panicked");
+        result.unwrap();
+        native_result.unwrap();
     }
 }
