@@ -35,12 +35,15 @@ pub trait AppTogglePlatform {
     fn focus(&mut self, id: WinId) -> Result<()>;
     fn minimize(&mut self, id: WinId) -> Result<()>;
 
-    fn launch(&mut self, app: &AppConfig) -> Result<()> {
-        std::process::Command::new(&app.command)
-            .args(&app.args)
-            .spawn()
-            .with_context(|| format!("cannot launch {}", app.command.display()))?;
-        Ok(())
+    fn launch(&mut self, app: &AppConfig) -> Result<u32> {
+        let child =
+            kit::win::spawn_external(std::process::Command::new(&app.command).args(&app.args))
+                .with_context(|| format!("cannot launch {}", app.command.display()))?;
+        Ok(child.id())
+    }
+
+    fn focus_launched(&mut self, pid: u32) {
+        window_core::win::focus_process_window_async(pid, LAUNCH_RETRY);
     }
 }
 
@@ -85,7 +88,8 @@ impl AppToggle {
             {
                 return Ok(());
             }
-            platform.launch(app)?;
+            let pid = platform.launch(app)?;
+            platform.focus_launched(pid);
             state.launching = Some(now);
             return Ok(());
         }
@@ -163,10 +167,13 @@ mod tests {
             self.events.push(format!("minimize:{}", id));
             Ok(())
         }
-        fn launch(&mut self, _app: &AppConfig) -> Result<()> {
+        fn launch(&mut self, _app: &AppConfig) -> Result<u32> {
             self.launches += 1;
             self.events.push("launch".into());
-            Ok(())
+            Ok(30)
+        }
+        fn focus_launched(&mut self, pid: u32) {
+            self.events.push(format!("focus-launched:{pid}"));
         }
     }
 
@@ -175,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    fn launches_once_then_focuses_the_new_window() {
+    fn cold_launch_schedules_focus_without_another_hotkey() {
         let now = Instant::now();
         let mut mock = Mock::default();
         mock.show(20, &[], &[20]);
@@ -192,17 +199,33 @@ mod tests {
             )
             .unwrap();
         assert_eq!(mock.launches, 1);
-        mock.show(20, &[10], &[20]);
+        assert_eq!(mock.events, ["launch", "focus-launched:30"]);
+        assert_eq!(toggle.states[0].previous, Some(20));
+    }
+
+    #[test]
+    fn cold_launch_focus_still_returns_to_the_previous_application() {
+        let now = Instant::now();
+        let mut mock = Mock::default();
+        mock.show(20, &[], &[20]);
+        let mut toggle = AppToggle::default();
+        toggle
+            .toggle_at(&mut mock, AppKind::WezTerm, &app(), now)
+            .unwrap();
+        // The background launch watcher has now focused the new window.
+        mock.show(10, &[10], &[20]);
         toggle
             .toggle_at(
                 &mut mock,
                 AppKind::WezTerm,
                 &app(),
-                now + Duration::from_secs(2),
+                now + Duration::from_secs(1),
             )
             .unwrap();
-        assert_eq!(mock.foreground, Some(10));
-        assert_eq!(mock.events, ["launch", "focus:10"]);
+        assert_eq!(
+            mock.events,
+            ["launch", "focus-launched:30", "focus:20", "minimize:10"]
+        );
     }
 
     #[test]
