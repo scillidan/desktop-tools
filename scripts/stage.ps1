@@ -6,7 +6,9 @@ $repo = Split-Path -Parent $PSScriptRoot
 $env:CARGO_TARGET_DIR = Join-Path $repo 'target'
 $target = Join-Path $env:CARGO_TARGET_DIR 'release'
 $stage = Join-Path $repo 'stage'
-if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+if (Test-Path $stage) {
+    Get-ChildItem -LiteralPath $stage -Force | Remove-Item -Recurse -Force
+}
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 $hostSource = Join-Path $target 'desktop-tools.exe'
