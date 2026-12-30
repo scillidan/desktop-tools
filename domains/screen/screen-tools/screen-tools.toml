@@ -2,10 +2,10 @@
 # screen-*.toml files in the profile. Bad values warn in screen-tools.log.
 
 [frame]
-width     = 800   # default frame width, px (16..=20000)
-height    = 600   # default frame height, px (16..=20000)
-show_hint = true  # resize status strip (input left, current size right)
-work_area = true  # true = keep out of the taskbar; false = use the full monitor
+width = 800      # default frame width, px (16..=20000)
+height = 600     # default frame height, px (16..=20000)
+show_hint = true # resize status strip (input left, current size right)
+work_area = true # true = keep out of the taskbar; false = use the full monitor
 # font = "Cascadia Mono"  # status font (default Consolas; monospace recommended)
 
 [ocr]
@@ -61,9 +61,9 @@ enabled = false
 # Pin: Ctrl+C copies the original and closes Pin+Frame; Ctrl+S opens Save As;
 # Ctrl+Shift+S quick-saves; saving keeps the Pin; Esc/right-click closes.
 [pin]
-border = "hatch"       # hatch | line | none
-hatch-color = "cyan"   # colour name or #RRGGBB; only used by border = "hatch"
-line-color = "black"   # colour name or #RRGGBB; only used by border = "line"
+border = "hatch"     # hatch | line | none
+hatch-color = "cyan" # colour name or #RRGGBB; only used by border = "hatch"
+line-color = "black" # colour name or #RRGGBB; only used by border = "line"
 
 [external]
 # OFF by default (empty = disabled). Ctrl+F on a focused frame hands its rect
@@ -80,10 +80,10 @@ editor = ""
 # Recording (Ctrl+Alt+R on a visible frame starts/stops; the frame hides while
 # recording so it never enters the video).
 [record]
-dir = "${env:USERPROFILE}\\Videos\\screen-tools"   # ${env:NAME} expanded, created on first use
-name = "screen-tools-{date}-{time}"           # {date} YYYYMMDD, {time} HHMMSS, {datetime}
-fps = 30                                # clamped to 5..60
-ffmpeg = "ffmpeg"                       # PATH name or absolute exe
+dir = "${env:USERPROFILE}\\Videos\\screen-tools" # ${env:NAME} expanded, created on first use
+name = "screen-tools-{date}-{time}"              # {date} YYYYMMDD, {time} HHMMSS, {datetime}
+fps = 30                                         # clamped to 5..60
+ffmpeg = "ffmpeg"                                # PATH name or absolute exe
 # Desktop audio (WASAPI loopback of the default playback device). Captured as a
 # separate WAV and muxed into the mp4 at stop; a missing device only warns.
 audio = true
@@ -99,23 +99,23 @@ min_free_mb = 500
 # defaults, but `pin` uses a three-modifier combo so plain Ctrl+T still reaches
 # the foreground app — rebind if that bites.
 [bindings]
-draw    = "ctrl+alt+d"   # drag a rect on screen to place the frame (Esc cancels)
-resize  = "ctrl+alt+s"   # enter/reset resize; unlocks pin; i=input, w/h=tune
-pin     = "ctrl+shift+alt+t" # toggle Pin (blue, click-through) / Move (cyan)
-capture = "ctrl+enter"   # copy the pixels under the frame; never changes mode
-frame_window = "ctrl+alt+w"  # drop the frame on the focused window (no capture)
-pin_shot = "ctrl+alt+p"  # quick pin (no file/clipboard); Ctrl+P = same for the frame
+draw = "ctrl+alt+d"         # drag a rect on screen to place the frame (Esc cancels)
+resize = "ctrl+alt+s"       # enter/reset resize; unlocks pin; i=input, w/h=tune
+pin = "ctrl+shift+alt+t"    # toggle Pin (blue, click-through) / Move (cyan)
+capture = "ctrl+enter"      # copy the pixels under the frame; never changes mode
+frame_window = "ctrl+alt+w" # drop the frame on the focused window (no capture)
+pin_shot = "ctrl+alt+p"     # quick pin (no file/clipboard); Ctrl+P = same for the frame
 # Focused Move/resize frame: Esc closes; Ctrl+Shift+S saves+closes; Ctrl+S opens
 # the save dialog; Ctrl+C copies+closes; Ctrl+A fills the whole current monitor
 # (taskbar included) without changing the mode; Ctrl+O opens the capture in
 # [external] editor; Ctrl+F hands the rect to Flameshot. Pinned
 # ignores all of them.
-move    = "ctrl+alt+m"   # Move mode (cyan); unlocks pin
-toggle  = "win+shift+o"  # show/hide the OCR layer (Win+O is reserved by Windows)
-quick_ocr = "ctrl+alt+o"        # draw a rect, OCR it, copy the text, then close the frame
-auto_ocr  = "ctrl+shift+alt+o"  # draw or reuse the frame, OCR now, stay in automatic OCR
-record    = "ctrl+alt+r"        # start/stop recording the frame rect (frame hides)
-scale     = "ctrl+alt+z"        # fullscreen DWM-thumbnail zoom of the focused window
+move = "ctrl+alt+m"           # Move mode (cyan); unlocks pin
+toggle = "win+shift+o"        # show/hide the OCR layer (Win+O is reserved by Windows)
+quick_ocr = "ctrl+alt+o"      # draw a rect, OCR it, copy the text, then close the frame
+auto_ocr = "ctrl+shift+alt+o" # draw or reuse the frame, OCR now, stay in automatic OCR
+record = "ctrl+alt+r"         # start/stop recording the frame rect (frame hides)
+scale = "ctrl+alt+z"          # fullscreen DWM-thumbnail zoom of the focused window
 # Flameshot is not a global hotkey: with the frame focused, Ctrl+F hands the
 # frame rect to Flameshot's own UI (Print stays Flameshot's key; disabled until
 # [external] flameshot names the executable).
