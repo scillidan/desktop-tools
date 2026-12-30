@@ -1,7 +1,7 @@
 # window-start-up.toml — changes apply on Reload.
 # One hotkey starts missing apps and re-places existing ones without restarting.
 # No applications are enabled by default.
-# Use absolute paths so process inspection selects only the intended install.
+# Use an absolute path for one install, or a bare executable name to search PATH.
 [bindings]
 "ctrl+alt+win+f11" = "startUp"
 

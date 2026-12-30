@@ -50,13 +50,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, DispatchMessageW,
-    EnumWindows, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindow, IsZoomed, KillTimer, MessageBoxW, PostMessageW,
-    PostThreadMessageW, SetProcessDPIAware, SetTimer, SetWindowPos, ShowWindow, TrackPopupMenu,
-    GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, MB_ICONWARNING, MB_OK,
-    MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_NORMAL, SW_RESTORE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_TOPALIGN,
-    WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_HOTKEY, WM_NULL, WM_TIMER, WS_EX_TOPMOST, WS_POPUP,
+    EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongW,
+    GetWindowRect, GetWindowThreadProcessId, IsWindow, IsZoomed, KillTimer, MessageBoxW,
+    PostMessageW, PostThreadMessageW, SetProcessDPIAware, SetTimer, SetWindowPos, ShowWindow,
+    TrackPopupMenu, GA_ROOTOWNER, GWL_EXSTYLE, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST,
+    MB_ICONWARNING, MB_OK, MF_STRING, MSG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_NORMAL, SW_RESTORE, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_TOPALIGN, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_HOTKEY, WM_NULL, WM_TIMER, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 
 /// Per-monitor V2 first, then per-monitor, then the legacy system-DPI call.
@@ -181,7 +182,6 @@ fn matching_processes(exe: &Path) -> Result<Vec<u32>> {
         .file_name()
         .context("application executable needs a file name")?
         .to_string_lossy();
-    let expected_path = normalized_exe_path(exe);
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)? };
     let result = (|| {
         let mut entry = PROCESSENTRY32W {
@@ -201,7 +201,7 @@ fn matching_processes(exe: &Path) -> Result<Vec<u32>> {
                 let pid = entry.th32ProcessID;
                 let path = process_image_path(pid)
                     .with_context(|| format!("cannot inspect executable path for process {pid}"))?;
-                if normalized_exe_path(&path) == expected_path {
+                if configured_executable_matches(&path, exe) {
                     pids.push(pid);
                 }
             }
@@ -254,8 +254,12 @@ fn close_matching_processes(exe: &Path, pids: &[u32]) -> Result<()> {
     Ok(())
 }
 
+fn automatic_main_window(hwnd: HWND) -> bool {
+    restorable(hwnd) && unsafe { GetAncestor(hwnd, GA_ROOTOWNER) } == hwnd
+}
+
 /// Match an executable image name across installs, or a configured absolute
-/// path exactly. Start Up separately retains exact-path process enumeration.
+/// path exactly. Owned dialogs are not automatic-placement targets.
 fn same_executable_windows(exe: &Path) -> Vec<WinId> {
     struct Ctx {
         exe: PathBuf,
@@ -267,7 +271,7 @@ fn same_executable_windows(exe: &Path) -> Vec<WinId> {
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
         let matches = process_image_path(pid)
             .is_some_and(|path| configured_executable_matches(&path, &ctx.exe));
-        if restorable(hwnd) && matches {
+        if automatic_main_window(hwnd) && matches {
             ctx.out.push(id_of(hwnd));
         }
         windows::Win32::Foundation::BOOL(1)
@@ -343,10 +347,15 @@ mod tests {
     }
 
     #[test]
-    fn process_query_matches_the_complete_current_executable_path() {
+    fn process_query_matches_absolute_paths_and_executable_names() {
         let exe = std::env::current_exe().unwrap();
-        let pids = matching_processes(&exe).unwrap();
-        assert!(pids.contains(&std::process::id()));
+        assert!(matching_processes(&exe)
+            .unwrap()
+            .contains(&std::process::id()));
+        let name = exe.file_name().unwrap();
+        assert!(matching_processes(Path::new(name))
+            .unwrap()
+            .contains(&std::process::id()));
     }
 
     #[test]
@@ -979,6 +988,10 @@ impl Platform for Win32 {
 
     fn all_windows(&self) -> Vec<WinId> {
         all_restorable_windows()
+    }
+
+    fn is_main_window(&self, id: WinId) -> bool {
+        automatic_main_window(hwnd_of(id))
     }
 
     fn same_executable(&self, id: WinId, exe: &Path) -> bool {

@@ -70,7 +70,10 @@ fn parse_apps(value: Option<&toml::Value>) -> Result<BTreeMap<String, StartUpApp
                 .and_then(toml::Value::as_str)
                 .with_context(|| format!("[apps.{name}].{key} must be a path string"))?;
             let path = kit::config::expand_app_path(Path::new(value));
-            anyhow::ensure!(path.is_absolute(), "[apps.{name}].{key} must be absolute");
+            anyhow::ensure!(
+                path.is_absolute() || kit::config::is_executable_name(&path),
+                "[apps.{name}].{key} must be absolute or an executable file name"
+            );
             Ok(path)
         };
         let exe = path("exe")?;
@@ -248,8 +251,10 @@ desktop = "current"
     }
 
     #[test]
-    fn rejects_relative_paths_and_bad_desktops() {
-        assert!(parse("[apps.bad]\nexe = 'editor.exe'").is_err());
+    fn accepts_path_executables_and_rejects_relative_paths_and_bad_desktops() {
+        let cfg = parse("[apps.good]\nexe = 'editor.exe'\ncommand = 'editor.exe'").unwrap();
+        assert_eq!(cfg.apps["good"].app.exe, PathBuf::from("editor.exe"));
+        assert!(parse("[apps.bad]\nexe = 'apps\\editor.exe'").is_err());
         assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\ndesktop = 0").is_err());
         assert!(parse("[apps.bad]\nexe = 'C:\\bad.exe'\nunknown = true").is_err());
     }
