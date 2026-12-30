@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, Result};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
@@ -79,8 +80,10 @@ fn install_with_policy(message: u32, id_base: usize, pass_trigger: bool) -> Resu
     PASS_TRIGGER.store(pass_trigger, Ordering::SeqCst);
     MESSAGE.store(message, Ordering::SeqCst);
     ID_BASE.store(id_base, Ordering::SeqCst);
-    let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) }
-        .context("cannot install the low-level keyboard hook")?;
+    let module = unsafe { GetModuleHandleW(None) }.context("cannot get the module handle")?;
+    let hook =
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(module.into()), 0) }
+            .context("cannot install the low-level keyboard hook")?;
     HOOK.store(hook.0 as isize, Ordering::SeqCst);
     THREAD_ID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     Ok(())

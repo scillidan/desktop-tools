@@ -15,6 +15,7 @@ pub mod config;
 use window_core::Rect;
 use window_core::{Mods, WinId};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
@@ -68,7 +69,8 @@ pub fn install() -> Result<()> {
     if HOOK.load(Ordering::SeqCst) != 0 {
         return Ok(());
     }
-    let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), None, 0) }
+    let module = unsafe { GetModuleHandleW(None) }.context("cannot get the module handle")?;
+    let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(hook_proc), Some(module.into()), 0) }
         .context("cannot install the Win+LMB drag hook")?;
     HOOK.store(hook.0 as isize, Ordering::SeqCst);
     Ok(())

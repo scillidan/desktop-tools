@@ -5,6 +5,7 @@ use anyhow::{bail, Context, Result};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, GetKeyboardState, SendInput, ToUnicodeEx, INPUT, INPUT_0,
@@ -94,9 +95,11 @@ impl Drop for HookGuard {
 }
 
 fn install_handles() -> Result<(HHOOK, HHOOK)> {
-    let keyboard = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) }
-        .context("cannot install Key Map keyboard hook")?;
-    match unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0) } {
+    let module = unsafe { GetModuleHandleW(None) }.context("cannot get the module handle")?;
+    let keyboard =
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(module.into()), 0) }
+            .context("cannot install Key Map keyboard hook")?;
+    match unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(module.into()), 0) } {
         Ok(mouse) => Ok((keyboard, mouse)),
         Err(e) => {
             unsafe {
