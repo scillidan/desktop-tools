@@ -6,7 +6,7 @@
 use crate::config::Action;
 use crate::layout::{Rect, SizeSpec};
 use anyhow::{Context, Result};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use window_app_switch::{Switcher, SwitcherPlatform};
 use window_app_toggle::{AppKind, AppToggle, AppTogglePlatform};
@@ -39,6 +39,10 @@ pub trait Platform {
         None
     }
     fn is_zonable(&self, id: WinId) -> bool;
+    /// Unowned main windows are automatic-placement targets; owned dialogs are not.
+    fn is_main_window(&self, _id: WinId) -> bool {
+        true
+    }
     /// Whether the handle still refers to a window, even if temporarily hidden.
     fn window_exists(&self, id: WinId) -> bool {
         self.is_zonable(id)
@@ -271,6 +275,7 @@ pub struct App<P: Platform> {
     start_up: StartUp,
     start_up_config: StartUpConfig,
     seen_windows: HashSet<WinId>,
+    rectangle_retries: HashMap<WinId, (RectangleAction, usize)>,
     rules_initialized: bool,
     history: History,
 }
@@ -290,6 +295,7 @@ impl<P: Platform> App<P> {
             start_up: StartUp::default(),
             start_up_config: StartUpConfig::default(),
             seen_windows: HashSet::new(),
+            rectangle_retries: HashMap::new(),
             rules_initialized: false,
             history: History::default(),
         }
@@ -313,6 +319,7 @@ impl<P: Platform> App<P> {
         start_up: &StartUpConfig,
     ) {
         self.rectangle_rules = rectangle.apps.clone();
+        self.rectangle_retries.clear();
         // Active Start Up jobs own their original cloned configuration.
         self.start_up_config = start_up.clone();
     }
@@ -343,10 +350,36 @@ impl<P: Platform> App<P> {
             return errors;
         }
         if !apply_rectangle {
+            self.rectangle_retries.clear();
             return errors;
         }
+
+        // One bounded correction covers apps that overwrite their initial rectangle.
+        for (id, (action, target)) in std::mem::take(&mut self.rectangle_retries) {
+            if !current.contains(&id)
+                || start_up_windows.contains(&id)
+                || !self.p.is_zonable(id)
+                || !self.p.is_main_window(id)
+                || self.p.monitor_index(id) == target
+            {
+                continue;
+            }
+            if let Err(error) = Rectangle::place_on_monitor(
+                &WindowBackend(&self.p),
+                self.rectangle.gap(),
+                id,
+                action,
+                Some(target),
+            ) {
+                errors.push(format!("Rectangle retry window {id}: {error:#}"));
+            }
+        }
+
         for id in current.difference(&previous).copied() {
-            if start_up_windows.contains(&id) || !self.p.is_zonable(id) {
+            if start_up_windows.contains(&id)
+                || !self.p.is_zonable(id)
+                || !self.p.is_main_window(id)
+            {
                 continue;
             }
             let rule = self
@@ -355,7 +388,11 @@ impl<P: Platform> App<P> {
                 .find(|(_, rule)| self.p.same_executable(id, &rule.exe))
                 .map(|(name, rule)| (name.clone(), rule.place, rule.desktop));
             if let Some((name, place, desktop)) = rule {
-                if let Err(error) = self.place_new_window(id, place, desktop) {
+                let result = self.place_new_window(id, place, desktop);
+                if let (Some(action), Some(target)) = (place, self.p.current_monitor_index()) {
+                    self.rectangle_retries.insert(id, (action, target));
+                }
+                if let Err(error) = result {
                     errors.push(format!("Rectangle {name}: {error:#}"));
                 }
             }
@@ -389,21 +426,23 @@ impl<P: Platform> App<P> {
         place: Option<RectangleAction>,
         desktop: Option<window_core::DesktopTarget>,
     ) -> Result<()> {
-        match desktop {
-            Some(window_core::DesktopTarget::Current) => self.p.move_to_current_desktop(id)?,
-            Some(window_core::DesktopTarget::Number(n)) => self.p.move_to_desktop(id, n)?,
-            None => {}
-        }
-        if let Some(action) = place {
+        let desktop_result = match desktop {
+            Some(window_core::DesktopTarget::Current) => self.p.move_to_current_desktop(id),
+            Some(window_core::DesktopTarget::Number(n)) => self.p.move_to_desktop(id, n),
+            None => Ok(()),
+        };
+        let place_result = if let Some(action) = place {
             Rectangle::place_on_monitor(
                 &WindowBackend(&self.p),
                 self.rectangle.gap(),
                 id,
                 action,
                 self.p.current_monitor_index(),
-            )?;
-        }
-        Ok(())
+            )
+        } else {
+            Ok(())
+        };
+        desktop_result.and(place_result)
     }
 
     pub fn apply(&mut self, action: Action) -> Result<()> {
@@ -524,6 +563,8 @@ mod tests {
         rect: std::cell::RefCell<Rect>,
         monitors: Vec<Monitor>,
         maximized: std::cell::Cell<bool>,
+        window_monitor: std::cell::Cell<usize>,
+        pointer_monitor: std::cell::Cell<Option<usize>>,
         minimized: std::cell::RefCell<std::collections::HashSet<WinId>>,
         aot: std::cell::Cell<bool>,
         foreground: std::cell::Cell<WinId>,
@@ -531,6 +572,8 @@ mod tests {
         app_windows: std::cell::RefCell<Vec<WinId>>,
         windows: std::cell::RefCell<Vec<WinId>>,
         executables: std::cell::RefCell<BTreeMap<WinId, PathBuf>>,
+        owned_windows: std::cell::RefCell<HashSet<WinId>>,
+        fail_desktop_moves: std::cell::Cell<bool>,
         current_desktop_moves: std::cell::RefCell<Vec<WinId>>,
         numbered_desktop_moves: std::cell::RefCell<Vec<(WinId, u8)>>,
         launches: std::cell::Cell<usize>,
@@ -541,7 +584,10 @@ mod tests {
             self.monitors.clone()
         }
         fn monitor_index(&self, _id: WinId) -> usize {
-            0
+            self.window_monitor.get()
+        }
+        fn current_monitor_index(&self) -> Option<usize> {
+            self.pointer_monitor.get()
         }
         fn foreground(&self) -> Option<WinId> {
             let id = self.foreground.get();
@@ -549,6 +595,9 @@ mod tests {
         }
         fn is_zonable(&self, _id: WinId) -> bool {
             true
+        }
+        fn is_main_window(&self, id: WinId) -> bool {
+            !self.owned_windows.borrow().contains(&id)
         }
         fn window_rect(&self, _id: WinId) -> Option<Rect> {
             Some(*self.rect.borrow())
@@ -606,10 +655,16 @@ mod tests {
             Ok(())
         }
         fn move_to_current_desktop(&self, id: WinId) -> Result<()> {
+            if self.fail_desktop_moves.get() {
+                anyhow::bail!("desktop move failed")
+            }
             self.current_desktop_moves.borrow_mut().push(id);
             Ok(())
         }
         fn move_to_desktop(&self, id: WinId, n: u8) -> Result<()> {
+            if self.fail_desktop_moves.get() {
+                anyhow::bail!("desktop move failed")
+            }
             self.numbered_desktop_moves.borrow_mut().push((id, n));
             Ok(())
         }
@@ -637,6 +692,8 @@ mod tests {
                 },
             }],
             maximized: std::cell::Cell::new(false),
+            window_monitor: std::cell::Cell::new(0),
+            pointer_monitor: std::cell::Cell::new(Some(0)),
             minimized: std::cell::RefCell::new(std::collections::HashSet::new()),
             aot: std::cell::Cell::new(false),
             foreground: std::cell::Cell::new(1),
@@ -644,6 +701,8 @@ mod tests {
             app_windows: std::cell::RefCell::new(vec![1]),
             windows: std::cell::RefCell::new(vec![1]),
             executables: std::cell::RefCell::new(BTreeMap::new()),
+            owned_windows: std::cell::RefCell::new(HashSet::new()),
+            fail_desktop_moves: std::cell::Cell::new(false),
             current_desktop_moves: std::cell::RefCell::new(Vec::new()),
             numbered_desktop_moves: std::cell::RefCell::new(Vec::new()),
             launches: std::cell::Cell::new(0),
@@ -706,6 +765,88 @@ mod tests {
         assert!(app.tick_window_rules(true).is_empty());
         assert_eq!(app.p.window_rect(2), Some(original));
         assert_eq!(app.p.numbered_desktop_moves.borrow().len(), 1);
+    }
+
+    #[test]
+    fn rectangle_corrects_startup_overwrite_once_then_leaves_manual_moves() {
+        let exe = PathBuf::from(r"C:\Tools\editor.exe");
+        let original = Rect {
+            l: 10,
+            t: 10,
+            r: 610,
+            b: 410,
+        };
+        let mut app = App::new(mock());
+        app.p.monitors.push(Monitor {
+            work: Rect {
+                l: 1000,
+                t: 0,
+                r: 2000,
+                b: 700,
+            },
+        });
+        app.set_window_rules(
+            &rectangle_rules(&exe, RectangleAction::MoveToLeft),
+            &StartUpConfig {
+                bindings: Vec::new(),
+                apps: BTreeMap::new(),
+            },
+        );
+        assert!(app.tick_window_rules(true).is_empty());
+        app.p.windows.borrow_mut().push(2);
+        app.p.executables.borrow_mut().insert(2, exe);
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2).unwrap().w(), 500);
+
+        app.p.window_monitor.set(1);
+        app.p.move_window(2, original).unwrap();
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2).unwrap().w(), 500);
+
+        app.p.move_window(2, original).unwrap();
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(app.p.window_rect(2), Some(original));
+    }
+
+    #[test]
+    fn rectangle_skips_owned_dialogs_but_places_another_main_window() {
+        let exe = PathBuf::from(r"C:\Tools\editor.exe");
+        let mut app = App::new(mock());
+        app.set_window_rules(
+            &rectangle_rules(&exe, RectangleAction::MoveToLeft),
+            &StartUpConfig {
+                bindings: Vec::new(),
+                apps: BTreeMap::new(),
+            },
+        );
+        assert!(app.tick_window_rules(true).is_empty());
+
+        app.p.windows.borrow_mut().extend([2, 3]);
+        app.p.executables.borrow_mut().insert(2, exe.clone());
+        app.p.executables.borrow_mut().insert(3, exe);
+        app.p.owned_windows.borrow_mut().insert(2);
+        assert!(app.tick_window_rules(true).is_empty());
+        assert_eq!(*app.p.numbered_desktop_moves.borrow(), [(3, 2)]);
+    }
+
+    #[test]
+    fn desktop_failure_does_not_skip_automatic_rectangle_placement() {
+        let exe = PathBuf::from(r"C:\Tools\editor.exe");
+        let mut app = App::new(mock());
+        app.set_window_rules(
+            &rectangle_rules(&exe, RectangleAction::MoveToLeft),
+            &StartUpConfig {
+                bindings: Vec::new(),
+                apps: BTreeMap::new(),
+            },
+        );
+        assert!(app.tick_window_rules(true).is_empty());
+
+        app.p.fail_desktop_moves.set(true);
+        app.p.windows.borrow_mut().push(2);
+        app.p.executables.borrow_mut().insert(2, exe);
+        assert_eq!(app.tick_window_rules(true).len(), 1);
+        assert_eq!(app.p.window_rect(2).unwrap().w(), 500);
     }
 
     #[test]
