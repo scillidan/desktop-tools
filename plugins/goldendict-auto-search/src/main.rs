@@ -139,8 +139,6 @@ struct GdSection {
     double_click_group: Option<String>,
     clipboard_group: Option<String>,
     clipboard_hotkey_enabled: Option<bool>,
-    idle_exit: Option<bool>,
-    idle_exit_secs: Option<u64>,
 }
 
 #[cfg(windows)]
@@ -417,8 +415,6 @@ fn run() -> anyhow::Result<()> {
         double_click_group: None,
         clipboard_group: None,
         clipboard_hotkey_enabled: None,
-        idle_exit: None,
-        idle_exit_secs: None,
     });
     let st = file.settings.unwrap_or(SettingsSection {
         double_click_enabled: None,
@@ -432,10 +428,7 @@ fn run() -> anyhow::Result<()> {
     let popup = Arc::new(AtomicBool::new(
         gd.clipboard_hotkey_enabled.unwrap_or(false),
     ));
-    GOLDENDICT.configure(
-        gd.idle_exit.unwrap_or(true),
-        Duration::from_secs(gd.idle_exit_secs.unwrap_or(900)),
-    );
+
     let mut dc_enabled = st.double_click_enabled.unwrap_or(true);
     let cb_enabled_cfg = st.clipboard_enabled.unwrap_or(false);
     let toggle_combo: Combo = hk
@@ -968,8 +961,6 @@ mod tests {
         assert_eq!(gd.double_click_group.as_deref(), Some(""));
         assert_eq!(gd.clipboard_group.as_deref(), Some(""));
         assert_eq!(gd.clipboard_hotkey_enabled, Some(false));
-        assert_eq!(gd.idle_exit, Some(true));
-        assert_eq!(gd.idle_exit_secs, Some(900));
     }
 
     #[test]
