@@ -1,9 +1,9 @@
-//! Native virtual desktops (Windows 10 1809-22H2 and Windows 11).
+//! Native virtual desktops (Windows 10 1809-22H2 and Windows 11 24H2).
 //!
 //! Windows has no public API for switching desktops. This uses the
 //! undocumented `IVirtualDesktopManagerInternal` interface to switch, create
-//! and move windows. Windows 11 keeps the same vtable but uses different IIDs,
-//! so both known interface pairs are queried without OS-build detection.
+//! and move windows. Windows 11 24H2 adds one vtable slot and uses different
+//! IIDs, so both interface layouts are queried without OS-build detection.
 
 pub mod config;
 
@@ -46,7 +46,24 @@ struct ServiceProviderVtbl {
     ) -> HRESULT,
 }
 
-/// Windows 10/11 layout. Unused slots stay pointer-sized placeholders.
+/// Windows 10 layout: CreateDesktop immediately follows SwitchDesktop.
+#[repr(C)]
+struct Win10InternalVtbl {
+    query_interface: usize,
+    add_ref: usize,
+    release: usize,
+    get_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> HRESULT,
+    move_view_to_desktop:
+        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
+    can_view_move_desktops: usize,
+    get_current_desktop: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+    get_desktops: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+    get_adjacent_desktop: usize,
+    switch_desktop: unsafe extern "system" fn(*mut c_void, *mut c_void) -> HRESULT,
+    create_desktop: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT,
+}
+
+/// Windows 11 24H2 layout. Unused slots stay pointer-sized placeholders.
 #[repr(C)]
 struct InternalVtbl {
     query_interface: usize,
@@ -113,6 +130,30 @@ impl Drop for Com {
     }
 }
 
+struct Manager {
+    com: Com,
+    win10: bool,
+}
+
+impl Manager {
+    fn raw(&self) -> *mut c_void {
+        self.com.raw()
+    }
+
+    fn create_desktop(&self) -> Result<Com> {
+        unsafe {
+            let mut created = null_mut();
+            let hr = if self.win10 {
+                ((*vtbl::<Win10InternalVtbl>(self.raw())).create_desktop)(self.raw(), &mut created)
+            } else {
+                ((*vtbl::<InternalVtbl>(self.raw())).create_desktop)(self.raw(), &mut created)
+            };
+            check(hr, "CreateDesktop failed")?;
+            Ok(Com(created))
+        }
+    }
+}
+
 unsafe fn vtbl<T>(this: *mut c_void) -> *const T {
     unsafe { *(this as *const *const T) }
 }
@@ -158,14 +199,18 @@ unsafe fn query_service(provider: &Com, service: &GUID, iid: &GUID) -> Result<Co
 }
 
 /// Create the shell's `IVirtualDesktopManagerInternal`.
-unsafe fn manager_internal() -> Result<Com> {
+unsafe fn manager_internal() -> Result<Manager> {
     let provider = unsafe { shell_provider() }?;
-    for iid in [IID_VDESK_INTERNAL_WIN10, IID_VDESK_INTERNAL_WIN11] {
-        if let Ok(internal) = unsafe { query_service(&provider, &CLSID_VDESK_INTERNAL, &iid) } {
-            return Ok(internal);
-        }
+    if let Ok(com) =
+        unsafe { query_service(&provider, &CLSID_VDESK_INTERNAL, &IID_VDESK_INTERNAL_WIN10) }
+    {
+        return Ok(Manager { com, win10: true });
     }
-    bail!("IVirtualDesktopManagerInternal is unavailable (Windows 10 and 11 IIDs failed)")
+    let com = unsafe { query_service(&provider, &CLSID_VDESK_INTERNAL, &IID_VDESK_INTERNAL_WIN11) }
+        .context(
+            "IVirtualDesktopManagerInternal is unavailable (Windows 10 and 11 24H2 IIDs failed)",
+        )?;
+    Ok(Manager { com, win10: false })
 }
 
 /// `IVirtualDesktop` also changed IID on Windows 11; the array vtable did not.
@@ -187,32 +232,21 @@ unsafe fn desktop_at(array: &Com, index: u32) -> Result<Com> {
 
 /// Create desktops until `n` exist, so numbered bindings work before the user
 /// has made that many in Task View.
-unsafe fn ensure_desktops(internal: *mut c_void, n: u8) -> Result<()> {
+unsafe fn ensure_desktops(internal: &Manager, n: u8) -> Result<()> {
     unsafe {
         for _ in 0..n {
-            let mut count = 0u32;
-            check(
-                ((*vtbl::<InternalVtbl>(internal)).get_count)(internal, &mut count),
-                "GetCount failed",
-            )?;
+            let count = desktop_count(internal)?;
             if count >= u32::from(n) {
                 return Ok(());
             }
-            let mut created = null_mut();
-            check(
-                ((*vtbl::<InternalVtbl>(internal)).create_desktop)(internal, &mut created),
-                "CreateDesktop failed",
-            )?;
-            if !created.is_null() {
-                ((*vtbl::<UnknownVtbl>(created)).release)(created);
-            }
+            drop(internal.create_desktop()?);
         }
         bail!("could not create enough desktops for desktop {n}")
     }
 }
 
 /// 1-based desktop index, creating desktops up to `n` if needed.
-unsafe fn nth_desktop(internal: *mut c_void, n: u8) -> Result<Com> {
+unsafe fn nth_desktop(internal: &Manager, n: u8) -> Result<Com> {
     if n == 0 {
         bail!("desktop number must be 1..=9");
     }
@@ -220,7 +254,7 @@ unsafe fn nth_desktop(internal: *mut c_void, n: u8) -> Result<Com> {
     unsafe {
         let mut array = null_mut();
         check(
-            ((*vtbl::<InternalVtbl>(internal)).get_desktops)(internal, &mut array),
+            ((*vtbl::<InternalVtbl>(internal.raw())).get_desktops)(internal.raw(), &mut array),
             "GetDesktops failed",
         )?;
         let array = Com(array);
@@ -240,7 +274,7 @@ unsafe fn nth_desktop(internal: *mut c_void, n: u8) -> Result<Com> {
 pub fn switch_to(n: u8) -> Result<()> {
     unsafe {
         let internal = manager_internal()?;
-        let desktop = nth_desktop(internal.raw(), n)?;
+        let desktop = nth_desktop(&internal, n)?;
         check(
             ((*vtbl::<InternalVtbl>(internal.raw())).switch_desktop)(internal.raw(), desktop.raw()),
             "SwitchDesktop failed",
@@ -252,7 +286,7 @@ pub fn switch_to(n: u8) -> Result<()> {
 pub fn move_window_to(hwnd: HWND, n: u8) -> Result<()> {
     unsafe {
         let internal = manager_internal()?;
-        let desktop = nth_desktop(internal.raw(), n)?;
+        let desktop = nth_desktop(&internal, n)?;
         let provider = shell_provider()?;
         let views = query_service(&provider, &IID_VIEW_COLLECTION, &IID_VIEW_COLLECTION)
             .context("IApplicationViewCollection is unavailable")?;
@@ -321,10 +355,10 @@ pub fn move_window_to_current(hwnd: HWND) -> Result<()> {
 ///
 /// # Safety
 /// `internal` must be a valid `IVirtualDesktopManagerInternal`.
-unsafe fn desktop_count(internal: *mut c_void) -> Result<u32> {
+unsafe fn desktop_count(internal: &Manager) -> Result<u32> {
     let mut count = 0u32;
     check(
-        ((*vtbl::<InternalVtbl>(internal)).get_count)(internal, &mut count),
+        ((*vtbl::<InternalVtbl>(internal.raw())).get_count)(internal.raw(), &mut count),
         "GetCount failed",
     )?;
     Ok(count)
@@ -334,10 +368,10 @@ unsafe fn desktop_count(internal: *mut c_void) -> Result<u32> {
 ///
 /// # Safety
 /// `internal` must be a valid `IVirtualDesktopManagerInternal`.
-unsafe fn current_index(internal: *mut c_void) -> Result<u32> {
+unsafe fn current_index(internal: &Manager) -> Result<u32> {
     let mut current = null_mut();
     check(
-        ((*vtbl::<InternalVtbl>(internal)).get_current_desktop)(internal, &mut current),
+        ((*vtbl::<InternalVtbl>(internal.raw())).get_current_desktop)(internal.raw(), &mut current),
         "GetCurrentDesktop failed",
     )?;
     let current = Com(current);
@@ -349,7 +383,7 @@ unsafe fn current_index(internal: *mut c_void) -> Result<u32> {
 
     let mut array = null_mut();
     check(
-        ((*vtbl::<InternalVtbl>(internal)).get_desktops)(internal, &mut array),
+        ((*vtbl::<InternalVtbl>(internal.raw())).get_desktops)(internal.raw(), &mut array),
         "GetDesktops failed",
     )?;
     let array = Com(array);
@@ -373,13 +407,13 @@ unsafe fn current_index(internal: *mut c_void) -> Result<u32> {
 pub fn switch_relative(delta: i32) -> Result<()> {
     unsafe {
         let internal = manager_internal()?;
-        let count = desktop_count(internal.raw())? as i32;
+        let count = desktop_count(&internal)? as i32;
         if count <= 1 {
             return Ok(());
         }
-        let cur = current_index(internal.raw())? as i32;
+        let cur = current_index(&internal)? as i32;
         let target = (cur - 1 + delta).rem_euclid(count) + 1;
-        let desktop = nth_desktop(internal.raw(), target as u8)?;
+        let desktop = nth_desktop(&internal, target as u8)?;
         check(
             ((*vtbl::<InternalVtbl>(internal.raw())).switch_desktop)(internal.raw(), desktop.raw()),
             "SwitchDesktop failed",
@@ -392,7 +426,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn internal_vtable_slots_match_the_com_interface() {
+    fn internal_vtable_slots_match_the_com_interfaces() {
+        assert_eq!(
+            std::mem::offset_of!(Win10InternalVtbl, create_desktop),
+            10 * std::mem::size_of::<usize>()
+        );
         assert_eq!(
             std::mem::offset_of!(InternalVtbl, create_desktop),
             11 * std::mem::size_of::<usize>()
@@ -403,9 +441,22 @@ mod tests {
     fn reads_the_desktop_count() {
         unsafe {
             let internal = manager_internal().expect("Windows 10/11 virtual desktop API");
-            let count = desktop_count(internal.raw()).expect("GetCount");
+            let count = desktop_count(&internal).expect("GetCount");
             assert!(count >= 1);
-            assert!(current_index(internal.raw()).is_ok());
+            assert!(current_index(&internal).is_ok());
+        }
+    }
+
+    #[test]
+    fn switches_to_the_current_desktop_without_changing_state() {
+        unsafe {
+            let internal = manager_internal().expect("Windows 10/11 virtual desktop API");
+            let current = current_index(&internal).expect("current desktop") as u8;
+            switch_to(current).expect("switch to the current desktop");
+            assert_eq!(
+                current_index(&internal).expect("current after switch"),
+                u32::from(current)
+            );
         }
     }
 
@@ -414,19 +465,16 @@ mod tests {
     fn switches_to_another_desktop_and_back() {
         unsafe {
             let internal = manager_internal().expect("Windows 10/11 virtual desktop API");
-            ensure_desktops(internal.raw(), 2).expect("ensure two desktops");
-            let start = current_index(internal.raw()).expect("current desktop") as u8;
+            ensure_desktops(&internal, 2).expect("ensure two desktops");
+            let start = current_index(&internal).expect("current desktop") as u8;
             let target: u8 = if start == 1 { 2 } else { 1 };
             switch_to(target).expect("switch");
             assert_eq!(
-                current_index(internal.raw()).expect("current"),
+                current_index(&internal).expect("current"),
                 u32::from(target)
             );
             switch_to(start).expect("switch back");
-            assert_eq!(
-                current_index(internal.raw()).expect("current"),
-                u32::from(start)
-            );
+            assert_eq!(current_index(&internal).expect("current"), u32::from(start));
         }
     }
 
@@ -451,8 +499,8 @@ mod tests {
 
         unsafe {
             let internal = manager_internal().expect("Windows 10/11 virtual desktop API");
-            ensure_desktops(internal.raw(), 2).expect("ensure two desktops");
-            let start = current_index(internal.raw()).expect("current desktop") as u8;
+            ensure_desktops(&internal, 2).expect("ensure two desktops");
+            let start = current_index(&internal).expect("current desktop") as u8;
             let target: u8 = if start == 1 { 2 } else { 1 };
 
             let instance = HINSTANCE::default();
