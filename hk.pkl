@@ -1,0 +1,67 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+local assets = List(
+  "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.webp", "**/*.avif",
+  "**/*.gif", "**/*.ico", "**/*.svg", "**/*.bmp",
+)
+
+fail_fast = false
+exclude = List("**/.git/**", "**/target/**", "**/stage/**", "**/dist/**")
+
+local rust = new Mapping<String, Step> {
+  ["cargo-fmt"] = Builtins.cargo_fmt
+  ["cargo-clippy"] = (Builtins.cargo_clippy) {
+    profiles = List("slow")
+  }
+}
+
+local toml = new Mapping<String, Step> {
+  ["taplo"] = Builtins.taplo_format
+}
+
+local yaml = new Mapping<String, Step> {
+  ["prettier"] = (Builtins.prettier) {
+    glob = List("**/*.yml", "**/*.yaml", "**/*.json")
+  }
+  ["actionlint"] = Builtins.actionlint
+}
+
+local text = new Mapping<String, Step> {
+  ["merge-conflict"] = Builtins.check_merge_conflict
+  ["large-files"] = new Step {
+    glob = List("**/*")
+    exclude = assets
+    check = "hk util check-added-large-files --maxkb 5000 {{files}}"
+  }
+  ["trailing-whitespace"] = (Builtins.trailing_whitespace) {
+    exclude = assets + List("**/*.md")
+  }
+  ["eof-newline"] = (Builtins.newlines) {
+    exclude = assets
+  }
+}
+
+local checks = new Mapping<String, Step> {
+  ...rust
+  ...toml
+  ...yaml
+  ...text
+}
+
+hooks {
+  ["pre-commit"] {
+    fix = false
+    stage = false
+    steps = checks
+  }
+  ["check"] {
+    fix = false
+    steps = checks
+  }
+  ["fix"] {
+    fix = true
+    stage = false
+    steps = checks
+  }
+}
