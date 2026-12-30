@@ -308,245 +308,6 @@ unsafe extern "system" fn enum_same_exe(
     windows::Win32::Foundation::BOOL(1)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, HWND_TOP, PM_REMOVE, WS_VISIBLE};
-
-    #[test]
-    fn unavailable_app_targets_do_not_reach_either_hotkey_backend() {
-        let mut cfg = config::parse(include_str!("../window-actions.toml")).unwrap();
-        let missing = std::env::temp_dir().join(format!(
-            "desktop-tools-missing-app-toggle-{}",
-            std::process::id()
-        ));
-        cfg.modules.app_toggle.wezterm.exe = missing.clone();
-        cfg.modules.app_toggle.wezterm.command = missing.clone();
-        cfg.modules.app_toggle.double_commander.exe = missing.clone();
-        cfg.modules.app_toggle.double_commander.command = missing;
-        assert!(cfg.bindings.iter().any(|b| b.combo.win));
-        let other_count = cfg
-            .bindings
-            .iter()
-            .filter(|b| {
-                !matches!(
-                    b.action,
-                    Action::ToggleWezTerm | Action::ToggleDoubleCommander
-                )
-            })
-            .count();
-        assert!(other_count > 0);
-        retain_available_app_bindings(&mut cfg);
-        assert!(!cfg.bindings.iter().any(|b| {
-            matches!(
-                b.action,
-                Action::ToggleWezTerm | Action::ToggleDoubleCommander
-            )
-        }));
-        assert_eq!(cfg.bindings.len(), other_count);
-    }
-
-    #[test]
-    fn process_query_matches_absolute_paths_and_executable_names() {
-        let exe = std::env::current_exe().unwrap();
-        assert!(matching_processes(&exe)
-            .unwrap()
-            .contains(&std::process::id()));
-        let name = exe.file_name().unwrap();
-        assert!(matching_processes(Path::new(name))
-            .unwrap()
-            .contains(&std::process::id()));
-    }
-
-    #[test]
-    fn image_basename_takes_the_part_after_the_last_separator() {
-        assert_eq!(
-            image_basename(r"C:\Tools\WezTerm\wezterm-gui.exe"),
-            "wezterm-gui.exe"
-        );
-        assert_eq!(
-            image_basename(r"C:/Tools/wezterm-gui.exe"),
-            "wezterm-gui.exe"
-        );
-        assert_eq!(image_basename("wezterm-gui.exe"), "wezterm-gui.exe");
-    }
-
-    #[test]
-    fn executable_names_match_across_installs_but_absolute_paths_stay_exact() {
-        let actual = Path::new(r"D:\Programs\WezTerm\wezterm-gui.exe");
-        assert!(configured_executable_matches(
-            actual,
-            Path::new("WEZTERM-GUI.exe")
-        ));
-        assert!(!configured_executable_matches(
-            actual,
-            Path::new("doublecmd.exe")
-        ));
-        assert!(configured_executable_matches(
-            actual,
-            Path::new(r"d:\programs\wezterm\WEZTERM-GUI.exe")
-        ));
-        assert!(!configured_executable_matches(
-            actual,
-            Path::new(r"C:\Other\wezterm-gui.exe")
-        ));
-    }
-
-    /// A small real window for the desktop-integration tests.
-    fn test_window() -> HWND {
-        unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                windows::core::w!("STATIC"),
-                windows::core::w!(""),
-                WS_POPUP | WS_VISIBLE,
-                0,
-                0,
-                200,
-                100,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("create test window")
-        }
-    }
-
-    /// All top-level HWNDs, top of the Z-order first.
-    fn z_order() -> Vec<HWND> {
-        unsafe extern "system" fn cb(
-            hwnd: HWND,
-            lparam: LPARAM,
-        ) -> windows::Win32::Foundation::BOOL {
-            let v = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
-            v.push(hwnd);
-            windows::Win32::Foundation::BOOL(1)
-        }
-        let mut v = Vec::new();
-        unsafe {
-            let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
-        }
-        v
-    }
-
-    /// Regression: the exe-name fallback's EnumWindows callback pushed through
-    /// a mismatched tuple cast and corrupted the heap (daemon crashed on
-    /// Alt+`). Enumerating real windows exercises the exact callback path.
-    #[test]
-    #[ignore = "creates real windows on the desktop"]
-    fn exe_fallback_enumerates_windows_of_our_own_process() {
-        let a = test_window();
-        let exe = exe_basename(std::process::id()).expect("own process image");
-        let mut ctx = ExeCtx {
-            exe,
-            out: Vec::new(),
-        };
-        unsafe {
-            let _ = EnumWindows(Some(enum_same_exe), LPARAM(&mut ctx as *mut _ as isize));
-        }
-        assert!(ctx.out.contains(&a), "fallback must find our own window");
-        unsafe {
-            let _ = DestroyWindow(a);
-        }
-    }
-
-    /// `toggleAlwaysOnBottom`'s mechanism: lower_to_bottom sinks the window,
-    /// and the timer tick pushes it back down after something raises it.
-    #[test]
-    #[ignore = "creates real windows on the desktop"]
-    fn always_on_bottom_sinks_and_reasserts_on_tick() {
-        let a = test_window();
-        let b = test_window();
-        let pos = |h: HWND| z_order().iter().position(|&w| w == h).expect("in Z order");
-
-        lower_to_bottom(a);
-        assert!(pos(a) > pos(b), "a must sink below b");
-
-        unsafe {
-            let _ = SetWindowPos(
-                a,
-                Some(HWND_TOP),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-        assert!(pos(a) < pos(b), "a is raised again");
-        bottom_windows().push(a.0 as isize);
-        tick_always_on_bottom();
-        assert!(pos(a) > pos(b), "tick must re-assert HWND_BOTTOM");
-
-        bottom_windows().clear();
-        unsafe {
-            let _ = DestroyWindow(a);
-            let _ = DestroyWindow(b);
-        }
-    }
-
-    /// The trait-level toggle the hotkey dispatches to: on = sink + track,
-    /// off = untrack. Uses another process's window style of call (trait
-    /// method on Win32), not the free helpers.
-    #[test]
-    #[ignore = "creates real windows on the desktop"]
-    fn platform_toggle_always_on_bottom_tracks_and_untracks() {
-        let p = init();
-        let a = test_window();
-        let b = test_window();
-        let id = id_of(a);
-        let pos = |h: HWND| z_order().iter().position(|&w| w == h).expect("in Z order");
-
-        assert!(!p.is_always_on_bottom(id));
-        p.set_always_on_bottom(id, true).expect("sink");
-        assert!(p.is_always_on_bottom(id), "tracked after on");
-        assert!(pos(a) > pos(b), "a must sink below b");
-
-        p.set_always_on_bottom(id, false).expect("restore");
-        assert!(!p.is_always_on_bottom(id), "untracked after off");
-        assert!(
-            pos(a) < pos(b),
-            "undo raises the just-focused window on top"
-        );
-
-        unsafe {
-            let _ = DestroyWindow(a);
-            let _ = DestroyWindow(b);
-        }
-    }
-
-    /// The daemon matches WM_TIMER by the id SetTimer RETURNS: with a NULL
-    /// window the requested TIMER_BOTTOM id is ignored and Windows generates
-    /// its own. Matching on the constant instead meant the re-assert tick
-    /// never ran in the daemon (a bottomed window raised by a click stayed
-    /// raised forever). This test pumps the real message loop.
-    #[test]
-    #[ignore = "real desktop: pumps thread timer messages"]
-    fn bottom_timer_wm_timer_carries_the_returned_id() {
-        let id = reset_bottom_timer(0, 50);
-        assert_ne!(id, 0, "SetTimer must succeed");
-        let mut seen = false;
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(2) && !seen {
-            let mut msg = MSG::default();
-            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-                if msg.message == WM_TIMER && msg.wParam.0 == id {
-                    seen = true;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        // Re-arm (the config-reload path) must also return a live id.
-        let id2 = reset_bottom_timer(id, 50);
-        assert_ne!(id2, 0);
-        unsafe {
-            let _ = KillTimer(None, id2);
-        }
-        assert!(seen, "no WM_TIMER arrived with the id SetTimer returned");
-    }
-}
-
 pub(crate) struct MonitorRow {
     pub(crate) handle: HMONITOR,
     pub(crate) work: Rect,
@@ -1686,4 +1447,243 @@ fn reload(
     }
     tray.set_status(&status_text(cfg.bindings.len(), &failed, false));
     tray.set_state(State::ReloadOk);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, HWND_TOP, PM_REMOVE, WS_VISIBLE};
+
+    #[test]
+    fn unavailable_app_targets_do_not_reach_either_hotkey_backend() {
+        let mut cfg = config::parse(include_str!("../window-actions.toml")).unwrap();
+        let missing = std::env::temp_dir().join(format!(
+            "desktop-tools-missing-app-toggle-{}",
+            std::process::id()
+        ));
+        cfg.modules.app_toggle.wezterm.exe = missing.clone();
+        cfg.modules.app_toggle.wezterm.command = missing.clone();
+        cfg.modules.app_toggle.double_commander.exe = missing.clone();
+        cfg.modules.app_toggle.double_commander.command = missing;
+        assert!(cfg.bindings.iter().any(|b| b.combo.win));
+        let other_count = cfg
+            .bindings
+            .iter()
+            .filter(|b| {
+                !matches!(
+                    b.action,
+                    Action::ToggleWezTerm | Action::ToggleDoubleCommander
+                )
+            })
+            .count();
+        assert!(other_count > 0);
+        retain_available_app_bindings(&mut cfg);
+        assert!(!cfg.bindings.iter().any(|b| {
+            matches!(
+                b.action,
+                Action::ToggleWezTerm | Action::ToggleDoubleCommander
+            )
+        }));
+        assert_eq!(cfg.bindings.len(), other_count);
+    }
+
+    #[test]
+    fn process_query_matches_absolute_paths_and_executable_names() {
+        let exe = std::env::current_exe().unwrap();
+        assert!(matching_processes(&exe)
+            .unwrap()
+            .contains(&std::process::id()));
+        let name = exe.file_name().unwrap();
+        assert!(matching_processes(Path::new(name))
+            .unwrap()
+            .contains(&std::process::id()));
+    }
+
+    #[test]
+    fn image_basename_takes_the_part_after_the_last_separator() {
+        assert_eq!(
+            image_basename(r"C:\Tools\WezTerm\wezterm-gui.exe"),
+            "wezterm-gui.exe"
+        );
+        assert_eq!(
+            image_basename(r"C:/Tools/wezterm-gui.exe"),
+            "wezterm-gui.exe"
+        );
+        assert_eq!(image_basename("wezterm-gui.exe"), "wezterm-gui.exe");
+    }
+
+    #[test]
+    fn executable_names_match_across_installs_but_absolute_paths_stay_exact() {
+        let actual = Path::new(r"D:\Programs\WezTerm\wezterm-gui.exe");
+        assert!(configured_executable_matches(
+            actual,
+            Path::new("WEZTERM-GUI.exe")
+        ));
+        assert!(!configured_executable_matches(
+            actual,
+            Path::new("doublecmd.exe")
+        ));
+        assert!(configured_executable_matches(
+            actual,
+            Path::new(r"d:\programs\wezterm\WEZTERM-GUI.exe")
+        ));
+        assert!(!configured_executable_matches(
+            actual,
+            Path::new(r"C:\Other\wezterm-gui.exe")
+        ));
+    }
+
+    /// A small real window for the desktop-integration tests.
+    fn test_window() -> HWND {
+        unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                windows::core::w!(""),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                200,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("create test window")
+        }
+    }
+
+    /// All top-level HWNDs, top of the Z-order first.
+    fn z_order() -> Vec<HWND> {
+        unsafe extern "system" fn cb(
+            hwnd: HWND,
+            lparam: LPARAM,
+        ) -> windows::Win32::Foundation::BOOL {
+            let v = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+            v.push(hwnd);
+            windows::Win32::Foundation::BOOL(1)
+        }
+        let mut v = Vec::new();
+        unsafe {
+            let _ = EnumWindows(Some(cb), LPARAM(&mut v as *mut _ as isize));
+        }
+        v
+    }
+
+    /// Regression: the exe-name fallback's EnumWindows callback pushed through
+    /// a mismatched tuple cast and corrupted the heap (daemon crashed on
+    /// Alt+`). Enumerating real windows exercises the exact callback path.
+    #[test]
+    #[ignore = "creates real windows on the desktop"]
+    fn exe_fallback_enumerates_windows_of_our_own_process() {
+        let a = test_window();
+        let exe = exe_basename(std::process::id()).expect("own process image");
+        let mut ctx = ExeCtx {
+            exe,
+            out: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_same_exe), LPARAM(&mut ctx as *mut _ as isize));
+        }
+        assert!(ctx.out.contains(&a), "fallback must find our own window");
+        unsafe {
+            let _ = DestroyWindow(a);
+        }
+    }
+
+    /// `toggleAlwaysOnBottom`'s mechanism: lower_to_bottom sinks the window,
+    /// and the timer tick pushes it back down after something raises it.
+    #[test]
+    #[ignore = "creates real windows on the desktop"]
+    fn always_on_bottom_sinks_and_reasserts_on_tick() {
+        let a = test_window();
+        let b = test_window();
+        let pos = |h: HWND| z_order().iter().position(|&w| w == h).expect("in Z order");
+
+        lower_to_bottom(a);
+        assert!(pos(a) > pos(b), "a must sink below b");
+
+        unsafe {
+            let _ = SetWindowPos(
+                a,
+                Some(HWND_TOP),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        assert!(pos(a) < pos(b), "a is raised again");
+        bottom_windows().push(a.0 as isize);
+        tick_always_on_bottom();
+        assert!(pos(a) > pos(b), "tick must re-assert HWND_BOTTOM");
+
+        bottom_windows().clear();
+        unsafe {
+            let _ = DestroyWindow(a);
+            let _ = DestroyWindow(b);
+        }
+    }
+
+    /// The trait-level toggle the hotkey dispatches to: on = sink + track,
+    /// off = untrack. Uses another process's window style of call (trait
+    /// method on Win32), not the free helpers.
+    #[test]
+    #[ignore = "creates real windows on the desktop"]
+    fn platform_toggle_always_on_bottom_tracks_and_untracks() {
+        let p = init();
+        let a = test_window();
+        let b = test_window();
+        let id = id_of(a);
+        let pos = |h: HWND| z_order().iter().position(|&w| w == h).expect("in Z order");
+
+        assert!(!p.is_always_on_bottom(id));
+        p.set_always_on_bottom(id, true).expect("sink");
+        assert!(p.is_always_on_bottom(id), "tracked after on");
+        assert!(pos(a) > pos(b), "a must sink below b");
+
+        p.set_always_on_bottom(id, false).expect("restore");
+        assert!(!p.is_always_on_bottom(id), "untracked after off");
+        assert!(
+            pos(a) < pos(b),
+            "undo raises the just-focused window on top"
+        );
+
+        unsafe {
+            let _ = DestroyWindow(a);
+            let _ = DestroyWindow(b);
+        }
+    }
+
+    /// The daemon matches WM_TIMER by the id SetTimer RETURNS: with a NULL
+    /// window the requested TIMER_BOTTOM id is ignored and Windows generates
+    /// its own. Matching on the constant instead meant the re-assert tick
+    /// never ran in the daemon (a bottomed window raised by a click stayed
+    /// raised forever). This test pumps the real message loop.
+    #[test]
+    #[ignore = "real desktop: pumps thread timer messages"]
+    fn bottom_timer_wm_timer_carries_the_returned_id() {
+        let id = reset_bottom_timer(0, 50);
+        assert_ne!(id, 0, "SetTimer must succeed");
+        let mut seen = false;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(2) && !seen {
+            let mut msg = MSG::default();
+            while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                if msg.message == WM_TIMER && msg.wParam.0 == id {
+                    seen = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Re-arm (the config-reload path) must also return a live id.
+        let id2 = reset_bottom_timer(id, 50);
+        assert_ne!(id2, 0);
+        unsafe {
+            let _ = KillTimer(None, id2);
+        }
+        assert!(seen, "no WM_TIMER arrived with the id SetTimer returned");
+    }
 }
