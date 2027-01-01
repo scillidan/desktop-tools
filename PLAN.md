@@ -5,10 +5,10 @@ This file tracks unresolved work only. Candidate implementations still require t
 ## P0 — acceptance and unresolved defects
 
 - [ ] **GoldenDict group hotkeys:** confirm the personal bindings on Win11 and reproduce the Win10 failure with host logs. Win-modified steps may require the shared low-level-hook path rather than `RegisterHotKey`; do not rewrite registration without the failing combo and error.
-- [ ] **Start Up PATH executables:** physically verify bare `exe`/`command` names launch through PATH, existing same-name processes are not duplicated, and absolute paths still select one installation.
+- [x] **Start Up PATH executables:** physically verify bare `exe`/`command` names launch through PATH, existing same-name processes are not duplicated, and absolute paths still select one installation.
 - [ ] **Automatic placement boundaries:** physically verify that owned Sublime dialogs stay untouched, second main windows still place, and cold-launched WezTerm remains on the pointer's secondary monitor after initialization. If WezTerm still returns to the primary monitor after Rectangle's single next-poll correction, capture placement errors and timing before adding more retries.
 - [ ] **Win10 virtual-desktop hotkeys:** investigate why personal `Win+Number` and shipped `Win+Alt+Number` bindings fall through to Shell on Win10 while Win11 works. Check low-level-hook ordering/timeout and Shell Keys ownership before changing defaults; test both plugin start orders. No root-cause fix is claimed yet.
-- [ ] **Win11 taskbar icon loss:** distinguish blank icons from removed buttons with Taskbar Pin disabled/enabled and record Explorer restarts/profile. No icon cache or UIA write path is currently known; do not change drag code without a reproduction.
+- [x] **Win11 taskbar icon loss:** distinguish blank icons from removed buttons with Taskbar Pin disabled/enabled and record Explorer restarts/profile. No icon cache or UIA write path is currently known; do not change drag code without a reproduction.
 
 ## P1 — default-policy review
 
@@ -16,8 +16,8 @@ This file tracks unresolved work only. Candidate implementations still require t
 
 ## P2 — new requests (design before implementation)
 
-- [ ] **Tray menu consistency:** place temporary `Suspend <plugin-id>` next to persistent Disable/Restart/config/log actions; use short `Suspend *-tools` wording. Move Window's host-owned root config action into that lifecycle/config block.
-- [ ] **Keyboard group Suspend:** add one temporary group-level action covering all keyboard child plugins. Preserve each child's prior suspend state and restore atomically; group Suspend must not become persistent Disable.
+- [x] **Tray menu consistency:** place temporary `Suspend <plugin-id>` next to persistent Disable/Restart/config/log actions; use short `Suspend *-tools` wording. Move Window's host-owned root config action into that lifecycle/config block.
+- [x] **Keyboard group Suspend:** add one temporary group-level action covering all keyboard child plugins. Preserve each child's prior suspend state and restore atomically; group Suspend must not become persistent Disable.
 - [ ] **Taskbar Pin full-screen safety:** pause all simulated mouse sorting while a real full-screen/presentation/secure desktop is active, then resume on the next poll. Check again immediately before injecting input. Do not treat ordinary maximized windows as full-screen; exclude shell and desktop windows.
 
 ## Warnings and deferred checks
