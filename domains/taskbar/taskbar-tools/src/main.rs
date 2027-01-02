@@ -9,8 +9,6 @@ const SUSPEND: &str = "Suspend Group \"Taskbar\"";
 #[cfg(windows)]
 static SHUTDOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(windows)]
-static PINS_PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-#[cfg(windows)]
 static SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(windows)]
 static NOTIFIER: std::sync::OnceLock<kit::ipc::PluginNotifier> = std::sync::OnceLock::new();
@@ -18,11 +16,6 @@ static NOTIFIER: std::sync::OnceLock<kit::ipc::PluginNotifier> = std::sync::Once
 #[cfg(windows)]
 pub fn shutting_down() -> bool {
     SHUTDOWN.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-#[cfg(windows)]
-pub fn pins_paused() -> bool {
-    PINS_PAUSED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 #[cfg(windows)]
@@ -56,9 +49,7 @@ fn main() -> anyhow::Result<()> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
     Daemon,
-    Dump,
     Inspect,
-    Once,
 }
 
 #[cfg(windows)]
@@ -71,14 +62,12 @@ fn action() -> anyhow::Result<Action> {
             "--profile" | "--wait-pid" => {
                 anyhow::ensure!(args.next().is_some(), "{arg} requires a value");
             }
-            "--dump" if action == Action::Daemon => action = Action::Dump,
             "--inspect" if action == Action::Daemon => action = Action::Inspect,
-            "--once" if action == Action::Daemon => action = Action::Once,
             "--help" | "-h" => {
-                println!("usage: taskbar-tools [--profile DIR] [--dump|--inspect|--once]");
+                println!("usage: taskbar-tools [--profile DIR] [--inspect]");
                 std::process::exit(0);
             }
-            _ => anyhow::bail!("usage: taskbar-tools [--profile DIR] [--dump|--inspect|--once]"),
+            _ => anyhow::bail!("usage: taskbar-tools [--profile DIR] [--inspect]"),
         }
     }
     Ok(action)
@@ -86,20 +75,9 @@ fn action() -> anyhow::Result<Action> {
 
 #[cfg(windows)]
 fn run() -> anyhow::Result<()> {
-    let action = action()?;
-    if action != Action::Daemon {
+    if action()? == Action::Inspect {
         taskbar_core::win::attach_parent_console();
-        let automation = taskbar_core::shell::Automation::new()?;
-        return match action {
-            Action::Dump => taskbar_pin::dump(&automation),
-            Action::Inspect => {
-                taskbar_pin::inspect(&automation)?;
-                drop(automation);
-                taskbar_center::inspect()
-            }
-            Action::Once => taskbar_pin::once(&automation),
-            Action::Daemon => unreachable!(),
-        };
+        return taskbar_center::inspect();
     }
     run_daemon()
 }
@@ -131,9 +109,6 @@ fn workers() -> anyhow::Result<Vec<std::thread::JoinHandle<()>>> {
         spawn("hidden-taskbar", || {
             taskbar_hidden::run(shutting_down, suspended, report)
         }),
-        spawn("taskbar-pin", || {
-            taskbar_pin::run(shutting_down, || pins_paused() || suspended())
-        }),
     ]
     .into_iter()
     .collect()
@@ -154,10 +129,6 @@ fn run_hosted() -> anyhow::Result<()> {
                 match command {
                     HostCommand::Invoke { id, .. } => {
                         let result = match id.as_str() {
-                            "unpin" => {
-                                PINS_PAUSED.store(true, std::sync::atomic::Ordering::Relaxed);
-                                Ok(())
-                            }
                             "suspend" => {
                                 let value = !suspended();
                                 SUSPENDED.store(value, std::sync::atomic::Ordering::Relaxed);
@@ -166,17 +137,14 @@ fn run_hosted() -> anyhow::Result<()> {
                             }
                             "edit-center" => config::edit(config::Module::Center),
                             "edit-hidden" => config::edit(config::Module::Hidden),
-                            "edit-pin" => config::edit(config::Module::Pin),
                             _ => Ok(()),
                         };
                         if let Err(error) = result {
                             report(APP, &format!("Edit config failed:\n{error:#}"));
                         }
                     }
-                    HostCommand::Reload { .. } => {
-                        PINS_PAUSED.store(false, std::sync::atomic::Ordering::Relaxed);
-                    }
                     HostCommand::Quit { .. } => shutdown(),
+                    _ => {}
                 }
             }
         }
@@ -199,7 +167,6 @@ fn run_standalone() -> anyhow::Result<()> {
     tray.run(None, |tray, event| {
         if let Some(id) = standalone_event_id(event) {
             match id.as_str() {
-                "unpin" => PINS_PAUSED.store(true, std::sync::atomic::Ordering::Relaxed),
                 "suspend" => {
                     let value = !suspended();
                     SUSPENDED.store(value, std::sync::atomic::Ordering::Relaxed);
@@ -220,11 +187,10 @@ fn run_standalone() -> anyhow::Result<()> {
                     }
                     tray.set_menu(&menu_model(false, suspended()).render());
                 }
-                "edit-center" | "edit-hidden" | "edit-pin" => {
+                "edit-center" | "edit-hidden" => {
                     let module = match id.as_str() {
                         "edit-center" => config::Module::Center,
-                        "edit-hidden" => config::Module::Hidden,
-                        _ => config::Module::Pin,
+                        _ => config::Module::Hidden,
                     };
                     if let Err(error) = config::edit(module) {
                         report(APP, &format!("Edit config failed:\n{error:#}"));
@@ -319,18 +285,6 @@ fn menu_model(hosted: bool, suspended: bool) -> kit::menu::MenuModel {
             "Hide or restore the foreground monitor taskbar.",
             vec![edit("edit-hidden", "Edit Hidden Taskbar config")],
         ),
-        feature(
-            "Taskbar Pin",
-            "Keep configured applications ahead of other taskbar groups.",
-            vec![
-                MenuItem::Item {
-                    id: "unpin".into(),
-                    label: "Unpin all".into(),
-                    enabled: true,
-                },
-                edit("edit-pin", "Edit Taskbar Pin config"),
-            ],
-        ),
         MenuItem::Toggle {
             id: "suspend".into(),
             label: SUSPEND.into(),
@@ -386,13 +340,13 @@ mod tests {
         let hosted = super::menu_model(true, false);
         hosted.validate().unwrap();
         super::menu_model(false, true).validate().unwrap();
-        assert_eq!(hosted.id_for_label("Unpin all"), Some("unpin"));
+        assert_eq!(hosted.id_for_label("Unpin all"), None);
         assert_eq!(hosted.id_for_label("Edit Config"), None);
         assert_eq!(
             hosted.id_for_label("Edit Center Taskbar config"),
             Some("edit-center")
         );
-        for item in &hosted.items[..3] {
+        for item in &hosted.items[..2] {
             let kit::menu::MenuItem::Submenu { items, .. } = item else {
                 panic!("feature must be a submenu")
             };

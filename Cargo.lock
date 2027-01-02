@@ -1502,17 +1502,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "taskbar-pin"
-version = "0.6.1"
-dependencies = [
- "anyhow",
- "kit",
- "serde",
- "taskbar-core",
- "toml 0.8.2",
-]
-
-[[package]]
 name = "taskbar-tools"
 version = "0.6.1"
 dependencies = [
@@ -1521,7 +1510,6 @@ dependencies = [
  "taskbar-center",
  "taskbar-core",
  "taskbar-hidden",
- "taskbar-pin",
  "windows",
  "winresource",
 ]

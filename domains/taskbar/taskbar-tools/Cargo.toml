@@ -12,7 +12,6 @@ kit = { path = "../../../crates/kit" }
 taskbar-core = { path = "../taskbar-core" }
 taskbar-center = { path = "../taskbar-center" }
 taskbar-hidden = { path = "../taskbar-hidden" }
-taskbar-pin = { path = "../taskbar-pin" }
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "taskbar-core"
-description = "Shared Explorer taskbar discovery, ordering and restoration primitives"
+description = "Shared Explorer taskbar configuration, UIA mutex and restoration primitives"
 license.workspace = true
 authors.workspace = true
 version.workspace = true

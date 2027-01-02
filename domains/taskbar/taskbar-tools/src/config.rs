@@ -4,7 +4,6 @@ use anyhow::Result;
 pub enum Module {
     Center,
     Hidden,
-    Pin,
 }
 
 /// Migrate the old aggregate once, then load only independent feature files.
@@ -13,10 +12,8 @@ pub fn load() -> Result<()> {
     // This entry runs at startup/reload, not in either worker's polling loop.
     let _ = taskbar_center::materialize()?;
     let _ = taskbar_hidden::materialize()?;
-    let _ = taskbar_pin::materialize()?;
     taskbar_center::load()?.validate()?;
     let _ = taskbar_hidden::load()?;
-    let _ = taskbar_pin::load()?;
     Ok(())
 }
 
@@ -24,7 +21,6 @@ pub fn edit(module: Module) -> Result<()> {
     let path = match module {
         Module::Center => taskbar_center::materialize()?,
         Module::Hidden => taskbar_hidden::materialize()?,
-        Module::Pin => taskbar_pin::materialize()?,
     };
     kit::win::edit_config(&path);
     Ok(())
@@ -37,7 +33,6 @@ fn migrate_legacy() -> Result<()> {
     }
     let _ = taskbar_center::materialize()?;
     let _ = taskbar_hidden::materialize()?;
-    let _ = taskbar_pin::materialize()?;
     let backup = unique_backup(&legacy);
     std::fs::rename(&legacy, &backup)?;
     eprintln!(
@@ -70,12 +65,9 @@ mod tests {
     fn defaults_match_legacy_worker_defaults() {
         let center = taskbar_center::Config::default();
         let hidden = taskbar_hidden::Config::default();
-        let pin = taskbar_pin::Config::default();
         assert_eq!(center.poll_ms, 100);
         assert_eq!(hidden.hotkey, "ctrl+alt+f9");
         assert!(hidden.resize_snapped);
-        assert_eq!(pin.poll_ms, 750);
-        assert!(pin.pin.is_empty());
     }
 
     #[test]
