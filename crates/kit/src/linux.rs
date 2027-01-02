@@ -1,4 +1,4 @@
-//! Linux stubs. Real backends land in phase 5 (see PLAN.md): xdotool/xclip/xset
+//! Linux stubs. Real backends are deferred (see MERGE.md): xdotool/xclip/xset
 //! for the GoldenDict and screen tools, rdev for key capture, flock for single
 //! instance. Wayland is out of scope (same decision as keymap-rs).
 

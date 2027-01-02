@@ -1,6 +1,6 @@
 # desktop-tools agent notes
 
-Read `MERGE.md` for architecture/migration decisions and `CHECKLIST.md` for the current acceptance gate before changing a delivered workflow.
+Read `MERGE.md` for architecture/migration decisions and `TODO.md` for open follow-ups and physical acceptance gates before changing a delivered workflow.
 
 ## Build and verification
 

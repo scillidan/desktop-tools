@@ -4,7 +4,7 @@
 //! - [`config`]: TOML config created next to the exe on first run
 //! - [`icon`]: shared executable/tray identities, states and multi-size ICO encoding
 //! - Windows only (phase 1): [`tray`], [`hotkey`], [`win`]
-//! - Linux: stubs with an adaptation checklist (see PLAN.md phase 5)
+//! - Linux: stubs with an adaptation checklist (see MERGE.md deferred boundaries)
 
 pub mod config;
 pub mod hotkey_sequence;

@@ -1,6 +1,6 @@
 # desktop-tools architecture and maintenance
 
-This document retains constraints that affect future code. Unresolved work belongs in `PLAN.md`; physical acceptance belongs in `CHECKLIST.md`. Build results, release metadata and completed phase logs are intentionally not recorded here.
+This document retains constraints that affect future code. Unresolved work and physical acceptance gates belong in `TODO.md`. Build results, release metadata and completed phase logs are intentionally not recorded here.
 
 ## Runtime boundaries
 
@@ -45,7 +45,7 @@ Keyboard Locker, Switch, Auto Switch Back, Shell Keys, Key Map and both GoldenDi
 
 ### Taskbar
 
-`taskbar-tools` owns physical drag/pin ordering, UIA mutex and COM drop order, centering/registry restoration, hidden-taskbar restoration and diagnostics. Hosted diagnostics use stderr, never stdout or modal message boxes. Do not rewrite behavior-sensitive drag, UIA/COM or geometry code for style.
+`taskbar-tools` owns UIA mutex, centering/registry restoration, hidden-taskbar restoration and diagnostics. Simulated-drag `taskbar-pin` button ordering was removed and is not reintroduced; Windows pinned shortcuts, Always-on-top pins and screen Pins are unrelated and stay. Hosted diagnostics use stderr, never stdout or modal message boxes. Do not rewrite behavior-sensitive UIA/COM or geometry code for style.
 
 ## Configuration and profiles
 

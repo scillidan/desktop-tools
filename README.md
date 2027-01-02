@@ -4,7 +4,7 @@ Windows desktop tools, merged into one Cargo workspace. Functional domains are *
 
 Authors: Kimi-K3.1-Pro🧙, scillidan🤡
 
-[`MERGE.md`](MERGE.md) records architecture and maintenance constraints. [`PLAN.md`](PLAN.md) tracks unresolved work, and [`CHECKLIST.md`](CHECKLIST.md) tracks physical acceptance.
+[`MERGE.md`](MERGE.md) records architecture and maintenance constraints. [`TODO.md`](TODO.md) tracks unresolved work and unconfirmed physical acceptance only.
 
 ## Current plugins
 
@@ -87,9 +87,9 @@ Screen has alphabetically ordered native **Capture / Draw / OCR / Power / Record
 
 `goldendict-search-in-group` supports multi-step hotkeys such as `ctrl+alt+shift+z > ctrl+alt+shift+z` in a group binding. Kit registers each unique combo once and matches up to 400 ms between steps; every step requires Ctrl, Alt or Win, auto-repeat does not advance the sequence, and ambiguous prefixes are rejected. Hotkeys use canonical modifier names and `>` sequences, not sigil or doubled-character shorthand. Create groups in GoldenDict before putting their exact names in either TOML. The shipped group lists are empty; comments use `default` and `translate` as examples, and an empty Auto-search group searches all dictionaries.
 
-GoldenDict instances are never stopped automatically; the plugins only launch or forward queries. Explorer binding uses the actual eligible foreground window, including keyboard/task-view focus changes, and rejects taskbars, desktop/task-switcher surfaces, shell flyouts and desktop-tools windows rather than binding whatever is under the mouse.
+Group queries pass both `--group-name` and `--popup-group-name` because GoldenDict 1.5.x queries the main window on cold start even for popup-group requests and chooses the window itself for warm-start queries. GoldenDict instances are never stopped automatically; the plugins only launch or forward queries. Explorer binding uses the actual eligible foreground window, including keyboard/task-view focus changes, and rejects taskbars, desktop/task-switcher surfaces, shell flyouts and desktop-tools windows rather than binding whatever is under the mouse.
 
-taskbar-tools` retains its three worker-based features in `taskbar-center`, `taskbar-hidden` and `taskbar-pin`, with automatic reload, group suspend and restore-on-exit. Each feature has its own `taskbar-<feature>.toml`, submenu and edit entry. `taskbar-core` holds shared Explorer and migration primitives. Standalone retains `--dump`, `--inspect`, `--once`, its own tray and Start with Windows; hosted errors use the host notification path.
+`taskbar-tools` retains its two worker-based features in `taskbar-center` and `taskbar-hidden`, with automatic reload, group suspend and restore-on-exit. The former `taskbar-pin` simulated-drag button ordering feature is removed; its old `taskbar-pin.toml` is left untouched on disk and is no longer read. Remaining features each have their own `taskbar-<feature>.toml`, submenu and edit entry. `taskbar-core` holds shared Explorer and migration primitives. Standalone retains `--inspect`, its own tray and Start with Windows; hosted errors use the host notification path.
 
 Each Window module has its own schema, defaults, tests and `window-<module>.toml` edit entry. Root-only actions such as Undo live in `window-actions.toml`. Window, Screen and Taskbar migrate an old aggregate TOML once: existing feature files win, missing effective settings are materialized, and the aggregate is renamed to a `.legacy.toml` backup. Runtime and menus no longer use the aggregate. Each domain's files share one hotkey namespace: duplicates are rejected, and an invalid file leaves the complete previous domain configuration active.
 
@@ -171,4 +171,4 @@ Every user config is a patch over the shipped defaults: omitted values inherit, 
 
 ## Follow-up
 
-Unresolved fixes, default-policy decisions and planned features are tracked in [PLAN.md](PLAN.md). Conditional technical debt and integration warnings remain in [MERGE.md](MERGE.md#deferred-boundaries-and-warnings).
+Unresolved fixes, unconfirmed physical acceptance, default-policy decisions and planned features are tracked in [TODO.md](TODO.md). Conditional technical debt and integration warnings remain in [MERGE.md](MERGE.md#deferred-boundaries-and-warnings).
