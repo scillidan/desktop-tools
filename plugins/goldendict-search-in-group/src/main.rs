@@ -48,16 +48,6 @@ fn load_groups(mut groups: Vec<Group>) -> Vec<Group> {
     groups.into_iter().filter(|g| !g.name.is_empty()).collect()
 }
 
-/// GoldenDict CLI group selector.
-#[cfg(windows)]
-fn group_parameter(group: &str, popup: bool) -> String {
-    if popup {
-        format!("--popup-group-name={group}")
-    } else {
-        format!("--group-name={group}")
-    }
-}
-
 /// Replace `clipboard_hotkey_enabled` in the current file text, inserting it
 /// under `[goldendict]` if the user removed the line.
 #[cfg(windows)]
@@ -302,7 +292,7 @@ fn search_with_notify(
         report(no_selection);
         return;
     }
-    let args = vec![group_parameter(group, popup), query];
+    let args = kit::goldendict::search_args(group, popup, &query);
     if let Err(e) = GOLDENDICT.query(exe, &args) {
         report(&format!(
             "Cannot start GoldenDict:\n{e:#}\n\nExecutable: {exe}"
@@ -331,7 +321,8 @@ fn refresh_menu(tray: &mut kit::tray::Tray, popup: bool, hosted: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_parameter, load_groups, parse_sequence, set_popup_line, Group};
+    use super::{load_groups, parse_sequence, sequence_action, set_popup_line, Group};
+    use std::time::Duration;
 
     #[test]
     fn canonical_single_and_multistep_share_one_sequence_parser() {
@@ -370,12 +361,22 @@ mod tests {
     }
 
     #[test]
-    fn group_parameter_switches_popup_flag() {
-        assert_eq!(group_parameter("default", false), "--group-name=default");
-        assert_eq!(
-            group_parameter("我的 组", true),
-            "--popup-group-name=我的 组"
-        );
+    #[cfg(windows)]
+    fn hotkey_labels_resolve_to_distinct_group_indexes() {
+        let specs = [(0, "alt+shift+z"), (1, "alt+shift+x"), (2, "alt+c > alt+c")];
+        let bindings = specs
+            .iter()
+            .map(|(index, hk)| (*index, parse_sequence(hk).unwrap()))
+            .collect();
+        let mut sequences =
+            kit::hotkey_sequence::SequenceSet::new(bindings, Duration::from_millis(400)).unwrap();
+        let combos = sequences.combos();
+        assert_eq!(combos.len(), 3);
+        let labels = ["0", "1", "2"];
+        assert_eq!(sequence_action(&mut sequences, &combos, labels[0]), Some(0));
+        assert_eq!(sequence_action(&mut sequences, &combos, labels[1]), Some(1));
+        assert_eq!(sequence_action(&mut sequences, &combos, labels[2]), None);
+        assert_eq!(sequence_action(&mut sequences, &combos, labels[2]), Some(2));
     }
 
     #[test]

@@ -799,22 +799,6 @@ fn search(exe: &str, group: &str, popup: bool, query: &str) {
 }
 
 #[cfg(windows)]
-fn search_args(group: &str, popup: bool, query: &str) -> Vec<String> {
-    let mut args = Vec::with_capacity(4);
-    if !group.is_empty() {
-        // GoldenDict 1.5.x chooses main vs. popup itself for an existing instance.
-        // Set both groups so the requested one applies to either window.
-        args.push(format!("--group-name={group}"));
-        args.push(format!("--popup-group-name={group}"));
-    }
-    if popup {
-        args.push("--scanpopup".into());
-    }
-    args.push(query.to_string());
-    args
-}
-
-#[cfg(windows)]
 fn search_with_notify(
     exe: &str,
     group: &str,
@@ -826,7 +810,7 @@ fn search_with_notify(
         "search group={group} popup={popup} len={}",
         query.chars().count()
     ));
-    let args = search_args(group, popup, query);
+    let args = kit::goldendict::search_args(group, popup, query);
     if let Err(e) = GOLDENDICT.query(exe, &args) {
         let message = format!("Cannot start GoldenDict:\n{e:#}\n\nExecutable: {exe}");
         if let Some(notifier) = notifier {
@@ -961,29 +945,6 @@ mod tests {
         assert_eq!(gd.double_click_group.as_deref(), Some(""));
         assert_eq!(gd.clipboard_group.as_deref(), Some(""));
         assert_eq!(gd.clipboard_hotkey_enabled, Some(false));
-    }
-
-    #[test]
-    fn empty_group_searches_all_dictionaries() {
-        assert_eq!(search_args("", false, "word"), vec!["word"]);
-        assert_eq!(search_args("", true, "word"), vec!["--scanpopup", "word"]);
-        assert_eq!(
-            search_args("user chosen group", false, "word"),
-            vec![
-                "--group-name=user chosen group",
-                "--popup-group-name=user chosen group",
-                "word"
-            ]
-        );
-        assert_eq!(
-            search_args("another user group", true, "word"),
-            vec![
-                "--group-name=another user group",
-                "--popup-group-name=another user group",
-                "--scanpopup",
-                "word"
-            ]
-        );
     }
 
     #[test]
